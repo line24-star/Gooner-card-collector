@@ -1,0 +1,40 @@
+/* The ladder of the day (v0.10.0): two tracks of the same weight. Every step is a row of one fixed
+   height, so "Claim" turning into "Claimed" moves nothing. */
+.ladder { margin-bottom: 18px; }
+.ladder:focus { outline: none; }
+.ladder:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.ladder-clock { font-size: 0.85rem; white-space: nowrap; }
+.ladder-clock b { font-variant-numeric: tabular-nums; color: var(--text); }
+.ladder-tracks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ladder-track { --track: var(--accent); min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line-soft); border-top: 3px solid var(--track); }
+.ladder-tags { --track: var(--online); }
+.ladder-track-head { display: flex; align-items: center; gap: 8px; }
+.ladder-track-head b { flex: 1; min-width: 0; }
+.ladder-icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--track) 22%, transparent); color: var(--track); font-weight: 800; font-size: 0.85rem; }
+.ladder-go { font-size: 0.85rem; white-space: nowrap; }
+.ladder-count { margin: 4px 0 8px; font-size: 0.85rem; min-height: 2.5em; }
+.ladder-next { color: var(--text); font-weight: 600; }
+.ladder-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ladder-step { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 2px 0; border-top: 1px solid var(--line-soft); }
+.ladder-rung { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); font-size: 0.7rem; font-weight: 800; color: var(--bg); }
+.ladder-step.is-ready .ladder-rung { border-color: var(--coin); background: var(--coin); }
+.ladder-step.is-claimed .ladder-rung { border-color: var(--track); background: var(--track); }
+.ladder-what { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.ladder-what .muted { font-size: 0.82rem; }
+.ladder-step.is-claimed .ladder-what { opacity: 0.65; }
+.ladder-act { display: inline-flex; align-items: center; justify-content: flex-end; min-width: 76px; min-height: 34px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.ladder-act .btn { padding: 4px 12px; font-size: 0.85rem; min-width: 76px; justify-content: center; }
+.ladder-left { color: var(--muted); }
+.ladder-done { color: var(--muted); }
+.ladder-blocked { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); font-size: 0.85rem; }
+
+/* In Home's side bar and on a narrow window the tracks sit one under the other. */
+.home-side .ladder { margin-bottom: 0; }
+.home-side .ladder-tracks { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@media (max-width: 700px) {
+  .ladder-tracks { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The one line after a pack and on the batch-done screen: its place is kept while it loads. */
+.ladder-hint { min-height: 1.4em; margin: 6px 0 0; font-size: 0.95rem; color: var(--muted); text-align: center; }
+.ladder-hint b { color: var(--text); }

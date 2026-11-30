@@ -266,7 +266,7 @@ def test_goals_that_count_fuses_are_never_left_out(db):
     assert cards.card_out(db, u, items[0])["review_available"] is True
     assert "review" not in blocked  # a review is waiting
     for m in items:
-        assert rewards.reward_review(db, u, m.id, "special") > 0
+        assert rewards.review_card(db, u, m.id, "special")[0]  # v0.10.0: reviewed, and it pays no coins
     db.commit()
     assert chase.blocked_kinds(db, u, "week") == {"review"}  # none waiting, none can come: every card is Special
 
@@ -586,7 +586,7 @@ def test_a_normal_copy_that_came_back_pays_no_review(db):
     assert rewards.reward_review(db, u, m.id, "normal") == 0
     own(db, u, m, "foil")
     assert cards.card_out(db, u, m)["review_available"] is True
-    assert rewards.reward_review(db, u, m.id, "foil") > 0
+    assert rewards.review_card(db, u, m.id, "foil")[0]  # v0.10.0: reviewed, and it pays no coins
 
 
 # ---------------------------------------------------------------- L11, L12: texts and config keys

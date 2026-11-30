@@ -2,6 +2,7 @@
 
 import json
 import random
+import time
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select, update
@@ -10,9 +11,10 @@ from sqlalchemy.orm import Session
 
 from ..game import economy as eco
 from ..game.config import get_config
-from ..game.packs import PoolItem, ends_dry_run, reveal_order, roll_hint, roll_pack, shown_treatment
+from ..game import retention as rt
+from ..game.packs import PoolItem, ends_dry_run, expected_versions, reveal_order, roll_hint, roll_pack, shown_treatment
 from ..models import AppState, AuditLog, CollectionEntry, MediaItem, Pack, User, media_tags
-from . import market
+from . import market, playlog, retention
 from .cards import card_out_many
 from .rewards import completeness, inventory, note_milestones, slot_holdings, slots, slots_change  # noqa: F401  (inventory: used by the routers through this module)
 from .wallet import debit
@@ -43,7 +45,7 @@ class NoDeal(Exception):
 
 
 class NoFreePack(Exception):
-    """No free pack to claim right now (already claimed today, or the daily check-in is missing)."""
+    """No free pack to claim right now (today's is claimed or the check-in is missing, and no timed one waits)."""
 
 
 # ---------------------------------------------------------------- the dry streak and the daily free pack
@@ -65,20 +67,52 @@ def dry_packs(db: Session, user: User) -> int:
         return 0
 
 
-def free_pack_status(db: Session, user: User, today: date | None = None) -> dict:
-    """The daily free pack: which pack it is and whether it can be claimed now."""
+def free_pack_status(db: Session, user: User, today: date | None = None, now: float | None = None) -> dict:
+    """The free packs: the daily one (once a local day, after the check-in) and, v0.10.0, the timed
+    ones (one with every market price update, at most `free_pack.timer_cap` waiting; they need no
+    check-in).
+
+    daily_pack: the pack the daily one is (a Deluxe from `streak.daily_pack_from` days on).
+    claimed_today / needs_checkin / daily_available: the daily one.
+    timed: `{pack, waiting, cap, every_hours, next_at, newest_at}` (services/retention.timer).
+    count: free packs that can be taken right now (the daily one plus the timed ones waiting).
+    available: count > 0. pack: the pack the next claim gives (the daily one first)."""
     cfg = get_config()
+    now = time.time() if now is None else now
     today = today or date.today()
-    pack_id = cfg.free_pack.pack
+    pack_id = rt.daily_free_pack(cfg, user.streak_days or 0)
     claimed = _state(db, f"free_pack_day:{user.id}") == today.isoformat()
     checked_in = user.last_active_day == today.isoformat() and user.streak_days >= cfg.free_pack.min_streak
     has_media = _has_media(db)
+    daily = bool(pack_id) and checked_in and not claimed and has_media
+    timed = retention.timer(db, user, now)
+    waiting = timed["waiting"] if has_media else 0
     return {
-        "pack": pack_id or None,
+        "pack": (pack_id if daily or not waiting else timed["pack"]) or None,
+        "daily_pack": pack_id or None,
         "claimed_today": claimed,
-        "available": bool(pack_id) and checked_in and not claimed and has_media,
+        "daily_available": daily,
+        "available": daily or waiting > 0,
         "needs_checkin": bool(pack_id) and not checked_in,
+        "timed": timed,
+        "count": int(daily) + waiting,
+        "has_media": has_media,
     }
+
+
+def pack_versions(db: Session, user: User) -> dict[str, float]:
+    """Per pack kind: how many empty version slots (Foil, Holo, Special) one pack fills on average
+    for THIS player right now (game/packs.expected_versions: the pack's odds, the cards it can
+    hold and the versions still missing). Two decimals. For "what this pack does for versions"."""
+    cfg = get_config()
+    pool = _pool(db, user)
+    comp = completeness(db, user)
+    out = {}
+    for pid, pack in cfg.packs.items():
+        barred = market.not_in_pack(db, pid)
+        mine = [p for p in pool if p.media_id not in barred] or pool
+        out[pid] = round(expected_versions(cfg, pack, mine, comp), 2)
+    return out
 
 
 def current_prices(db: Session, user: User) -> dict[str, int]:
@@ -256,24 +290,38 @@ def buy_packs(db: Session, user: User, pack_id: str, count: int = 1, *, idem_key
             "replayed": False}
 
 
-def claim_free_pack(db: Session, user: User, today: date | None = None) -> dict:
-    """Put today's free pack, sealed, into the inventory. Raises NoFreePack when there is none to claim."""
+def claim_free_pack(db: Session, user: User, today: date | None = None, now: float | None = None) -> dict:
+    """Put ONE free pack, sealed, into the inventory: today's daily one when it can be claimed,
+    else a timed one that waits. Raises NoFreePack when there is none. `kind` in the reply says
+    which it was ("daily" or "timed"); `free_pack` is the status after it."""
+    now = time.time() if now is None else now
     today = today or date.today()
-    status = free_pack_status(db, user, today)
-    if not status["available"]:
-        raise NoFreePack()
-    row = Pack(user_id=user.id, pack_type=status["pack"], source="free", cost=0)
-    db.add(row)
-    db.flush()
-    db.merge(AppState(key=f"free_pack_day:{user.id}", value=today.isoformat()))
-    db.add(AuditLog(user_id=user.id, event="free_pack", detail=f"pack:{row.id} day:{today.isoformat()}"))
-    db.commit()
-    return {"pack_id": status["pack"], "inventory": inventory(db, user)}
+    with retention.claim_lock():
+        db.expire_all()
+        status = free_pack_status(db, user, today, now)
+        if status["daily_available"]:
+            kind, pack_id = "daily", status["daily_pack"]
+            db.merge(AppState(key=f"free_pack_day:{user.id}", value=today.isoformat()))
+        elif status["count"] > 0:
+            kind, pack_id = "timed", retention.take_timed(db, user, now)
+        else:
+            raise NoFreePack()
+        if not pack_id:
+            db.rollback()
+            raise NoFreePack()
+        row = Pack(user_id=user.id, pack_type=pack_id, source="free", cost=0)
+        db.add(row)
+        db.flush()
+        db.add(AuditLog(user_id=user.id, event="free_pack", detail=f"pack:{row.id} day:{today.isoformat()} {kind}"))
+        db.commit()
+    return {"pack_id": pack_id, "kind": kind, "inventory": inventory(db, user),
+            "free_pack": free_pack_status(db, user, today, now)}
 
 
-def open_free_pack(db: Session, user: User, rng: random.Random | None = None, today: date | None = None) -> dict:
-    """Claim today's free pack and open it straight away."""
-    claimed = claim_free_pack(db, user, today)
+def open_free_pack(db: Session, user: User, rng: random.Random | None = None, today: date | None = None,
+                   now: float | None = None) -> dict:
+    """Claim a free pack and open it straight away."""
+    claimed = claim_free_pack(db, user, today, now)
     return open_pack(db, user, claimed["pack_id"], rng, buy=False)
 
 
@@ -384,6 +432,7 @@ def open_pack(
     milestones = note_milestones(db, user)
     change = slots_change(db, user, before)  # what this pack did to the versions held
     result = _with_cards(db, user, raw)
+    playlog.note(db, user, pack_source=row.source)  # v0.10.0, the play log: a pack opened today
     db.commit()
     return {"pack_id": pack_id, "cost": cost, "pulls": result, "coins": user.coins, "replayed": False,
             "milestones": milestones, "slots": change, "free": free, "source": row.source,

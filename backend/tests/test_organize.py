@@ -139,9 +139,10 @@ def test_review_pays_once(db):
         first_pulled_at=tag_tx.created_at + timedelta(seconds=5),
     ))
     db.commit()  # (the Normal copy from add() predates the tag, as the comment above says)
+    before = user.coins
     r = organize.review(db, user, m.id)
-    assert r["coins_awarded"] == round(cfg.tagging.upgrade_review * cfg.treatments["foil"].multiplier)
-    assert organize.review(db, user, m.id)["coins_awarded"] == 0
+    assert r["reviewed"] is True and r["coins_awarded"] == 0 and user.coins == before  # v0.10.0 (D2): no coins
+    assert organize.review(db, user, m.id)["reviewed"] is False  # once
 
 
 def test_bulk_tag_applies_and_caps(db):
@@ -259,8 +260,8 @@ def test_review_after_shinier_pull_post_tag(db):
     _own_at(db, m, "foil", T0 + timedelta(days=2))
     c = cards.card_out(db, user, m)
     assert c["review_available"] is True
-    assert c["review_reward"] == round(cfg.tagging.upgrade_review * cfg.treatments["foil"].multiplier)
-    assert rewards.reward_review(db, user, m.id, "foil") == round(25 * 1.5)
+    assert c["review_reward"] == (round(cfg.tagging.upgrade_review * cfg.treatments["foil"].multiplier) or None)
+    assert rewards.review_card(db, user, m.id, "foil") == (True, 0)  # v0.10.0 (D2): reviewed, no coins
     assert cards.card_out(db, user, m)["review_available"] is False
     assert cards.card_out(db, user, m)["review_reward"] is None
 
@@ -307,7 +308,7 @@ def test_review_without_tag_transaction_counts_as_old_tag(db):
     m.tags.append(Tag(name="x"))
     db.commit()
     assert cards.card_out(db, user, m)["review_available"] is True
-    assert rewards.reward_review(db, user, m.id, "holo") > 0
+    assert rewards.review_card(db, user, m.id, "holo")[0]  # v0.10.0: reviewed, and it pays no coins
 
 
 def test_card_out_review_available_matches_reward_rule(db):

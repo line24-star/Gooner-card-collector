@@ -28,3 +28,6 @@ Thumbs.db
 
 # Tooling
 .playwright-mcp/
+
+# The one-file app (backend/tools/build_app.py)
+dist-app/

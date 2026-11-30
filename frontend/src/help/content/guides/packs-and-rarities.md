@@ -97,8 +97,11 @@ See [Why can't I pull some cards from a Standard pack?](#help:pack-exclusives)
      are wanted.
 11. The main button under the cards is the next pack: **Open another** (while you have sealed
    packs), or **Buy and open another** (when you can afford one), or **Claim your free pack** (when
-   today's free pack is ready; it takes you to **Packs**). With none of these it reads **Tag these
-   cards to earn coins**. Next to it is **Close**.
+   a free pack is ready; it takes you to **Packs**. With several ready it reads **Claim a free
+   pack · 2 ready**). With none of these it reads **Tag these cards to earn coins**. Next to it
+   is **Close**.
+12. One line under the summary names the next step of today's ladder and its distance
+   ("2 more packs today: 1 Standard pack"). See [Today's ladder](#help:daily-ladder).
 
 **Reduced motion.** When your system asks for less motion, nothing pulses, shakes or flies: the
 green edge is still, the border is a plain coloured line, "+1 version" fades in place and every
@@ -111,9 +114,14 @@ numbers, texts and sounds are the same.
 **Open N** opens several sealed packs in a row, one tap each. When you hold 10 or more sealed packs
 of a kind, **Open 10** is the main button.
 
-**The Packs button** in the bottom bar shows a number: your sealed packs. It shows **free** when you
-have none and today's free pack is ready. Hold the pointer over it to see how many packs your coins
-buy.
+**The Packs button** in the bottom bar shows a number: your sealed packs. It shows **free** (or **2 free**) when you
+have none and a free pack is ready. Hold the pointer over it to see how many packs your coins
+buy and when the next free pack arrives. See [When do I get a free pack?](#help:timed-free-pack)
+
+**What a pack does for your versions.** Each tile in the shop has a green line such as "On
+average one pack fills about 2.4 of your open version slots." or "On average about 1 in 3 packs
+fills one of your open version slots." It is worked out for you, from the versions you still
+miss today. It is an average over many packs: a single pack can fill more, or none.
 
 **Prices** stay the same however many packs you buy: Standard 100, Deluxe 180, Premium 480. The shop
 always shows today's price. If you are short, the tile says by how much and links to the ways to earn.
@@ -126,7 +134,7 @@ version 0.9.0 the odds of a Holo or Special rose after fifteen packs without one
 face-down card is a hint, and it can be wrong; the rarest card is not always the last one.
 
 **Rarer cards pay more.** Tagging a card pays coins times its treatment multiplier. Pull a rarer
-copy of a card you already tagged and you can review it for a bonus.
+copy of a card you already tagged and you can review it: that counts for the review goals.
 
 See also [Every day: check-in, free pack, goals and sets](#help:daily-and-goals) and
 [The card market](#help:card-market).

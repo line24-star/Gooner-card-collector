@@ -5,6 +5,8 @@
  * milestones and the getting-started checklist. A claim changes only the side bar, so the main
  * column keeps its height and nothing jumps. On a narrow window the side bar sits under the main
  * column. The page's frame is built once; the main column and the side bar are filled separately.
+ * v0.10.0: the side bar also holds the ladder of the day, and after days away a "Welcome back"
+ * panel sits above both columns until it is closed or acted on.
  *
  * The main column:
  *   1. The hero: the one thing to do now (open a sealed pack, else buy one, else earn coins),
@@ -35,6 +37,9 @@ import { taggableMore } from './organize.ts'
 import { countdownText, startCountdowns } from '../ui/countdown.ts'
 import { openHelp } from '../help/index.ts'
 import { rushUseful } from '../ui/inbox.ts'
+import { everyText, versionsToText } from '../ui/retentionText.ts'
+import { renderLadder } from './ladder.ts'
+import { mountWelcome } from './welcomeBack.ts'
 
 /** The rarest treatment among cards the player owns. */
 export function rarestOwned(cards: Card[], treatments: TreatmentInfo[]): TreatmentInfo | null {
@@ -57,11 +62,12 @@ export function spareCopies(cards: Card[]): number {
 }
 
 /**
- * "12% to go until 25% · 2 Deluxe packs", or null when every milestone is reached.
+ * "14 versions to 12% · 2 Deluxe packs" (v0.10.0: the exact distance, in versions), or null when
+ * every milestone is reached. Without the server's count: "12% to go until 25%".
  *
  * Milestones are measured against the largest library seen. While the library never shrank that is
  * the completeness on screen. When files went missing (`next.cards` is above `cardsTotal`) the
- * percentage on screen is higher than the milestones' own, so the distance is given in versions:
+ * percentage on screen is higher than the milestones' own, so the sentence says what it counts against:
  * "15 more versions until the 2% milestone (counted against the 300 cards your library had at its largest)".
  */
 export function milestoneText(complete: number, next: NextMilestone | null, cardsTotal?: number): string | null {
@@ -73,6 +79,7 @@ export function milestoneText(complete: number, next: NextMilestone | null, card
     return `${n.toLocaleString()} more ${n === 1 ? 'version' : 'versions'} until the ${Math.round(next.at * 100)}% milestone ` +
       `(counted against the ${next.cards.toLocaleString()} cards your library had at its largest)${pays}`
   }
+  if (next.versionsNeeded !== undefined && next.versionsNeeded > 0) return `${versionsToText(next.versionsNeeded, next.at)}${pays}`
   const left = Math.max(0, next.at - (next.progress ?? complete)) * 100
   // One decimal unless it is a whole number: "9.9% to go until 10%", never a rounded-up "10% to go until 10%".
   const shown = Number.isInteger(Number(left.toFixed(1))) ? left.toFixed(0) : left.toFixed(1)
@@ -169,7 +176,7 @@ export const homePage: Page = {
     enableTilt(el)
 
     const keyOf = (s: ReturnType<typeof getState>) =>
-      `${s.wallet.coins}:${s.wallet.packsOpened}:${s.cards.length}:${s.wallet.canCheckIn}:${s.wallet.freePack.available}:${sealedTotal()}:${s.wallet.cardsTagged}` +
+      `${s.wallet.coins}:${s.wallet.packsOpened}:${s.cards.length}:${s.wallet.canCheckIn}:${s.wallet.freePack.count}:${s.wallet.freePack.timed.nextAt}:${s.wallet.streak.atRisk}:${sealedTotal()}:${s.wallet.cardsTagged}` +
       `:${s.wallet.slotsFilled}:${s.wallet.slotsTotal}:${s.wallet.market.tick}:${s.wallet.offer?.expiresAt}:${s.wallet.deal?.endsAt}:${s.wallet.deal?.left}:${s.wallet.rush.active}:${s.wallet.rush.available}:${s.wallet.collectionValue}:${s.wallet.collectionChange.change}`
     let key = keyOf(getState())
 
@@ -178,12 +185,14 @@ export const homePage: Page = {
     // The frame, once. A claim redraws the side bar's own panels in place; the main column is a
     // separate element, so its height does not depend on anything that is claimed.
     el.innerHTML = `
+      <div class="home-welcome" data-el="welcome"></div>
       <div class="home-layout">
         <div class="home-main" data-el="main"></div>
         <aside class="home-side" aria-label="To claim">
           <h2 class="home-side-title">To claim</h2>
           <div class="side-sealed" data-el="sealed" data-tour="home-sealed"></div>
           <div data-el="today"></div>
+          <div data-el="ladder"></div>
           <div data-el="daily"></div>
           <div class="home-checklist"></div>
         </aside>
@@ -243,14 +252,25 @@ export const homePage: Page = {
             <span class="muted">${moved} Every card gets a new price every ${w.market.tickHours} hours.</span></span>
           <span class="now-clock">next in <b data-countdown="${esc(w.market.nextTickAt)}">${countdownText(w.market.nextTickAt)}</b></span></a>`)
       }
+      // The timed free pack (v0.10.0): how many wait, and the clock to the next one.
+      const fp = w.freePack
+      const timedOn = fp.timed.pack && fp.timed.waiting < fp.timed.cap && fp.timed.nextAt
+      if (fp.count > 0) {
+        items.push(`<a class="now now-deal now-free" href="#/home" data-act="to-today" data-which="free">
+          <span class="now-icon" aria-hidden="true">🎁</span>
+          <span class="now-text"><b>${fp.count === 1 ? 'A free pack is ready' : `${fp.count} free packs are ready`}</b>
+            <span class="muted">${timedOn ? `One more with every price update; at most ${fp.timed.cap} wait.` : `No more arrive while ${fp.timed.cap} wait: claim one.`}</span></span>
+          <span class="now-clock">${timedOn ? `next in <b data-countdown="${esc(fp.timed.nextAt!)}">${countdownText(fp.timed.nextAt)}</b>` : 'claim it'}</span></a>`)
+      } else if (timedOn) {
+        items.push(`<a class="now now-free" href="#/packs">
+          <span class="now-icon" aria-hidden="true">🎁</span>
+          <span class="now-text"><b>The next free pack</b>
+            <span class="muted">One with every price update (${everyText(fp.timed.everyHours)}); at most ${fp.timed.cap} wait.</span></span>
+          <span class="now-clock">in <b data-countdown="${esc(fp.timed.nextAt!)}">${countdownText(fp.timed.nextAt)}</b></span></a>`)
+      }
       if (!items.length) {
         // Nothing timed is running (no cards yet, or a quiet moment): point at what is waiting.
-        const fp = w.freePack
-        items.push(fp.available
-          ? `<a class="now now-deal" href="#/packs"><span class="now-icon" aria-hidden="true">🎁</span>
-              <span class="now-text"><b>Your free pack is ready</b><span class="muted">One free pack every day. It never raises prices.</span></span>
-              <span class="now-clock">claim it</span></a>`
-          : w.canCheckIn
+        items.push(w.canCheckIn
             ? `<a class="now" href="#/home" data-act="to-today"><span class="now-icon" aria-hidden="true">🔥</span>
                 <span class="now-text"><b>Check in today</b><span class="muted">It unlocks your free pack.</span></span>
                 <span class="now-clock">today</span></a>`
@@ -307,7 +327,7 @@ export const homePage: Page = {
               lowest: stillLowest(s.cards, s.treatments),
               short: cheapest && sealedTotal() === 0 ? Math.max(0, packCost(cheapest) - s.wallet.coins) : 0,
               packName: cheapest?.name ?? 'pack',
-              tomorrow: !s.wallet.canCheckIn,
+              tomorrow: !s.wallet.canCheckIn && s.wallet.freePack.count === 0,
               versions: c.versions, versionsTotal: c.versionsTotal,
             }))}</p>
             <div class="home-actions">
@@ -382,6 +402,8 @@ export const homePage: Page = {
       renderSealed(action)
       // After a check-in or a claimed free pack, the hero and the tiles changed too.
       renderToday(el.querySelector<HTMLElement>('[data-el="today"]')!, () => { if (alive) { key = keyOf(getState()); render(false) } })
+      const ladder = el.querySelector<HTMLElement>('[data-el="ladder"]')
+      if (ladder) void renderLadder(ladder, () => { if (alive) { key = keyOf(getState()); render(false) } })
       const daily = el.querySelector<HTMLElement>('[data-el="daily"]')
       if (daily) void renderDaily(daily, (c) => { showNext(c); if (alive) { key = keyOf(getState()); render(false) } }).then((c) => { if (c) showNext(c) })
       const box = el.querySelector<HTMLElement>('.home-checklist')
@@ -447,6 +469,29 @@ export const homePage: Page = {
 
     const rerender = () => { if (alive) { key = keyOf(getState()); render() } }
 
+    /** Bring today's tiles into view and put the keyboard on the check-in or the free-pack button. */
+    const goToday = (which: 'checkin' | 'free') => {
+      const today = el.querySelector<HTMLElement>('[data-tour="today"]')
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      today?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
+      const btn = today?.querySelector<HTMLElement>(`[data-act="${which}"]`) ?? today?.querySelector<HTMLElement>('[data-act]')
+      btn?.focus({ preventScroll: true })
+    }
+
+    const offWelcome = mountWelcome(el.querySelector<HTMLElement>('[data-el="welcome"]')!, {
+      open: (packId) => {
+        const pack = getState().packTypes.find((p) => p.id === packId)
+        if (pack && !overlayOpen()) openFromInventory(pack, 1, rerender)
+      },
+      toToday: goToday,
+      toClaims: () => {
+        const side = el.querySelector<HTMLElement>('.home-side')
+        side?.scrollIntoView({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+        side?.querySelector<HTMLElement>('button.btn[data-ladder], button.btn[data-chase], button.btn[data-mastery], button.btn[data-milestones]')?.focus({ preventScroll: true })
+      },
+      openInbox: () => document.querySelector<HTMLElement>('#inbox')?.click(),
+    })
+
     el.addEventListener('click', (e) => {
       const t = e.target as HTMLElement
       const open = t.closest<HTMLElement>('[data-act="open"]')
@@ -460,13 +505,11 @@ export const homePage: Page = {
       if (t.closest('[data-act="open-inbox"]')) return void document.querySelector<HTMLElement>('#inbox')?.click()
       const miss = t.closest<HTMLElement>('.miss-item')
       if (miss) return openInspect(Number(miss.dataset.inspect), rerender)
-      // "Check in today" in the strip: the claim button is on this page, so go to it.
-      if (t.closest('[data-act="to-today"]')) {
+      // "Check in today" or "A free pack is ready" in the strip: the button is on this page, so go to it.
+      const toToday = t.closest<HTMLElement>('[data-act="to-today"]')
+      if (toToday) {
         e.preventDefault()
-        const today = el.querySelector<HTMLElement>('[data-tour="today"]')
-        today?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-        today?.querySelector<HTMLElement>('[data-act="checkin"]')?.focus({ preventScroll: true })
-        return
+        return goToday(toToday.dataset.which === 'free' ? 'free' : 'checkin')
       }
       const card = t.closest<HTMLElement>('.home-pull-row .card')
       if (card) openInspect(Number(card.dataset.cardId), rerender)
@@ -484,6 +527,6 @@ export const homePage: Page = {
       render()
     })
     render()
-    return () => { alive = false; off(); stopClock() }
+    return () => { alive = false; off(); offWelcome(); stopClock() }
   },
 }

@@ -92,7 +92,7 @@ app.include_router(market_router.router)
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health(request: Request) -> dict:
     return {
         "status": "ok",
         "version": APP_VERSION,
@@ -101,6 +101,10 @@ def health() -> dict:
         "profile": settings.profile,
         # where the page is served: a second start of the app opens this instead of starting again
         "frontend_port": settings.frontend_port,
+        # the data folder tells two copies with the same profile apart (source and the one-file app)
+        "data_dir": str(settings.data_dir.resolve()),
+        # True when the launcher shows the app in its own window: the page then has no Stop button
+        "window": bool(getattr(request.app.state, "window", False)),
     }
 
 

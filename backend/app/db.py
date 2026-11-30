@@ -80,6 +80,10 @@ MIGRATIONS: list[list[str]] = [
         # still open was made at the old prices, so it is withdrawn (the next price update makes a new one).
         "UPDATE app_state SET value = json_remove(value, '$.offer') WHERE key = 'market' AND json_valid(value)",
     ],
+    # v7 → v8 (v0.10.0): streak freezes. The play log (play_days) is a new table (create_all).
+    [
+        "ALTER TABLE users ADD COLUMN streak_freezes INTEGER NOT NULL DEFAULT 0",
+    ],
 ]
 # New tables need no step here: create_all() builds them (e.g. set_credits, added in v0.2.0).
 SCHEMA_VERSION = len(MIGRATIONS) + 1

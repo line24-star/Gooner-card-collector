@@ -5,6 +5,10 @@
  * on a rarity ladder (better odds cost more) with today's real prices, how many the balance buys
  * and each pack's own odds. When coins run short a tile says how many are missing and links to
  * the ways to earn them.
+ *
+ * v0.10.0: the free packs say how many wait and when the next one arrives; the ladder of the day
+ * sits between the packs and the shop (in its own element, so a redraw of the shop never touches
+ * it); and each shop tile says what a pack of its kind does for the player's versions now.
  */
 
 import { esc } from '../cards/card.ts'
@@ -22,7 +26,9 @@ import { countdownText, startCountdowns } from '../ui/countdown.ts'
 import { overlayOpen } from '../ui/overlay.ts'
 import { toast } from '../ui/toast.ts'
 import type { Page } from '../app/router.ts'
-import { freePackText } from './chase.ts'
+import { freeClaimedText, packVersionsText } from '../ui/retentionText.ts'
+import { freeClockHTML, freePackText } from './chase.ts'
+import { renderLadder } from './ladder.ts'
 
 // v0.9.0 (decision D4): every pack has the same odds. The soft-pity line and bar are gone.
 
@@ -90,11 +96,12 @@ export const packsPage: Page = {
               </article>`
             }).join('')}
             ${owned.length ? '' : '<p class="inv-empty muted">You have no sealed packs. Buy one below, or claim your free pack.</p>'}
-            ${free ? `<div class="inv-free ${f.available ? 'is-ready' : ''}" data-tour="pack-free">
+            ${free ? `<div class="inv-free ${f.count > 0 ? 'is-ready' : ''}" data-tour="pack-free">
               <span aria-hidden="true" class="inv-free-icon">🎁</span>
               <b>${esc(free.title)}</b>
               <span class="muted">${esc(free.note)}</span>
-              ${f.available ? '<button class="btn" type="button" data-free>Claim</button>' : f.needsCheckin ? '<a class="btn btn-ghost" href="#/home">Check in</a>' : ''}
+              ${freeClockHTML(free)}
+              <span class="inv-free-act">${f.count > 0 ? `<button class="btn" type="button" data-free aria-label="Claim one free pack">Claim${f.count > 1 ? ' 1' : ''}</button>` : f.needsCheckin ? '<a class="btn btn-ghost" href="#/home">Check in</a>' : ''}</span>
             </div>` : ''}
           </div>
         </section>`
@@ -116,6 +123,7 @@ export const packsPage: Page = {
           <ul class="shop-odds" aria-label="Odds per pack">
             ${shiny.map((t) => `<li style="--rarity:${visualFor(t.id).color}"><span>${esc(t.name)}</span><b>${oneIn(perPack(p, t))}</b></li>`).join('')}
           </ul>
+          ${packVersionsText(s.wallet.packVersions[p.id]) ? `<p class="shop-versions" title="An average over many packs, for the versions you still miss today. A single pack can fill more, or none.">${esc(packVersionsText(s.wallet.packVersions[p.id]))}</p>` : ''}
           <div class="shop-price">🪙 <b>${cost.toLocaleString()}</b> <span class="muted">· ${p.size} cards</span></div>
           ${n
             ? `<p class="shop-afford">You can afford ×${n}</p>`
@@ -149,10 +157,25 @@ export const packsPage: Page = {
       </div>`
     }
 
+    // The frame, once: the ladder keeps its own element between the packs and the shop.
+    el.innerHTML = '<div data-el="inv"></div><div data-el="ladder"></div><div data-el="shop"></div>'
+    const invEl = el.querySelector<HTMLElement>('[data-el="inv"]')!
+    const ladderEl = el.querySelector<HTMLElement>('[data-el="ladder"]')!
+    const shopEl = el.querySelector<HTMLElement>('[data-el="shop"]')!
+    let ladderKey = ''
+    const drawLadder = (force = false) => {
+      const w = getState().wallet
+      const key = `${w.packsOpened}:${w.cardsTagged}:${w.coins}:${sealedTotal()}`
+      if (!force && key === ladderKey) return
+      ladderKey = key
+      void renderLadder(ladderEl, () => { if (el.isConnected) render() })
+    }
+
     function render() {
       const s = getState()
-      el.innerHTML = `
-        ${inventoryHTML()}
+      invEl.innerHTML = inventoryHTML()
+      drawLadder()
+      shopEl.innerHTML = `
         <div class="shop-head">
           <h2>Pack Shop</h2>
           <p class="muted">A bought pack goes into your packs, sealed. Every pack pulls from all your photos and videos; better odds of a rare treatment cost more.</p>
@@ -201,15 +224,19 @@ export const packsPage: Page = {
     el.addEventListener('click', async (e) => {
       const t = e.target as HTMLElement
       if (overlayOpen()) return
-      if (t.closest('[data-free]')) {
+      const freeBtn = t.closest<HTMLButtonElement>('[data-free]')
+      if (freeBtn) {
+        if (freeBtn.disabled) return
+        freeBtn.disabled = true
         try {
-          await claimFreePack()
+          const r = await claimFreePack() // one pack per click
           play('coin')
-          toast('Your free pack is in your packs, sealed', { kind: 'good' })
+          toast(freeClaimedText(r.packId, getState().wallet.freePack.count), { kind: 'good' })
         } catch (err) {
           toast(err instanceof Error ? err.message : 'Could not claim the free pack.', { kind: 'warn' })
         }
-        return render()
+        render()
+        return void (el.querySelector<HTMLElement>('[data-free]') ?? el.querySelector<HTMLElement>('.inv-item .btn[data-open]'))?.focus({ preventScroll: true })
       }
       const dealBtn = t.closest<HTMLButtonElement>('[data-deal]')
       if (dealBtn && !dealBtn.disabled) return void buy(dealBtn, true)
@@ -220,7 +247,7 @@ export const packsPage: Page = {
       const packId = openBtn.closest<HTMLElement>('[data-pack]')!.dataset.pack!
       const pack = getState().packTypes.find((p) => p.id === packId)!
       play('click')
-      openFromInventory(pack, Number(openBtn.dataset.open), () => { if (el.isConnected) render() })
+      openFromInventory(pack, Number(openBtn.dataset.open), () => { if (el.isConnected) { render(); drawLadder(true) } })
     })
 
     // "Buy X": the number can't go above what the coins buy. It is corrected when the player leaves the field.

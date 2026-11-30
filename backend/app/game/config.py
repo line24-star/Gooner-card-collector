@@ -5,11 +5,23 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel as _PydanticModel
+from pydantic import ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from ..config import ROOT
+from ..paths import ECONOMY_CONFIG, RESOURCE_ROOT
 
-CONFIG_PATH = ROOT / "config" / "economy.toml"
+# From source: config/economy.toml of the repository. The built program: the player's own copy in
+# the user data folder when there is one at the start, else the one inside the program (app/paths.py).
+CONFIG_PATH = ECONOMY_CONFIG
+# The file inside the program. A player's own copy that cannot be used falls back to it (get_config).
+BUILTIN_PATH = RESOURCE_ROOT / "config" / "economy.toml"
+
+
+class BaseModel(_PydanticModel):
+    """Every table of economy.toml is strict (v0.10.0): a key the model does not know is refused,
+    so a setting that nothing reads cannot sit in the file."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class Ingest(BaseModel):
@@ -49,8 +61,8 @@ class Tagging(BaseModel):
     # v0.9.0: a tag placed by bulk tagging pays this share of the normal rate (at least 1 coin for
     # a tag that pays at all). One call can tag 200 cards, so it must not pay like 200 single tags.
     bulk_multiplier: float = Field(1.0, ge=0, le=1)
-    unowned_factor: float = Field(1.0, ge=0, le=1)
-    upgrade_review: int
+    # v0.10.0 (decision D2): 0. A review pays no coins; it still counts for the goals.
+    upgrade_review: int = Field(0, ge=0)
 
 
 class Milestone(BaseModel):
@@ -64,7 +76,6 @@ class Treatment(BaseModel):
     tier: int
     multiplier: float = Field(ge=1)
     weight: int = Field(gt=0)
-    value: int = Field(gt=0)
     completeness_weight: float = Field(1.0, gt=0)
 
 
@@ -90,22 +101,13 @@ class Inflation(BaseModel):
     max_multiplier: float = Field(0, ge=0)  # prices stop rising here (1.3 = +30%); 0 = no cap
 
 
-class Selling(BaseModel):
-    base_rate: float
-    decay_per_inflation_pct: float
-    floor: float
-    copy_value_decay: float
-
-
 class Duplicates(BaseModel):
     early_chance: float = Field(ge=0, le=1)
     late_chance: float = Field(ge=0, le=1)
     curve: float = 1.0
-    convert_rate: float
-    upgrade_chance: float = Field(ge=0, le=1)
-    # v0.4.0: a duplicate is kept as an extra copy. Nothing is paid or upgraded by itself: the
-    # player sells copies on the market or fuses them. False restores the old automatic payout.
-    keep_copies: bool = False
+    # A duplicate is always kept as an extra copy (v0.4.0): the player sells copies on the market
+    # or fuses them. The old automatic payout and its settings (`keep_copies`, `convert_rate`,
+    # `upgrade_chance`) left with v0.10.0: nothing could reach them since v0.9.0.
 
 
 class Fuse(BaseModel):
@@ -279,10 +281,54 @@ class Pity(BaseModel):
 
 
 class FreePack(BaseModel):
-    """One free pack per local day, after the daily check-in."""
+    """One free pack per local day, after the daily check-in, and (v0.10.0) one with every market
+    price update, of which at most `timer_cap` wait."""
 
     pack: str = ""  # pack id; empty = no free pack
     min_streak: int = Field(1, ge=1)  # check-in streak needed (1 = just check in today)
+    timed_pack: str = ""  # the pack every price update brings; empty = the same as `pack`
+    timer_cap: int = Field(0, ge=0)  # timed packs that can wait (0 = no timed pack)
+
+
+class StreakReward(BaseModel):
+    every: int = Field(ge=2)  # paid when the streak reaches a multiple of this many days
+    pack: str
+    count: int = Field(1, ge=1)
+
+
+class Streak(BaseModel):
+    """The check-in streak (v0.10.0, game/retention.py). It grows without a cap."""
+
+    rewards: list[StreakReward] = []
+    daily_pack: str = ""  # from `daily_pack_from` days on, the day's first free pack is this one
+    daily_pack_from: int = Field(0, ge=0)  # 0 = never
+    freeze_every: int = Field(0, ge=0)  # a freeze is earned every this many days (0 = no freezes)
+    max_freezes: int = Field(2, ge=0)
+    break_keeps: float = Field(0.5, ge=0, le=1)  # the share of the streak a break leaves (rounded down)
+    warn_hour: int = Field(18, ge=0, le=23)  # local hour from which a missing check-in is announced
+    warn_min_streak: int = Field(2, ge=1)
+
+
+class LadderStep(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
+    kind: Literal["packs", "tags"]  # packs opened today, or paid tags added today
+    target: int = Field(gt=0)
+    reward: PackReward
+
+
+class Ladder(BaseModel):
+    """The pack ladder of the day (v0.10.0, decision D3: it pays sealed packs, never other odds)."""
+
+    steps: list[LadderStep] = []
+
+
+class Play(BaseModel):
+    """The play log, the heartbeat of the open page and the welcome back (v0.10.0)."""
+
+    heartbeat_seconds: int = Field(30, ge=5)  # how often the open page reports
+    session_gap_minutes: float = Field(5, gt=0)  # a visit ends after this long without the page in front
+    away_days: float = Field(3, gt=0)  # a return after this many days gets the welcome-back summary
+    top_cards: int = Field(5, ge=0)  # price moves listed in it
 
 
 class Sets(BaseModel):
@@ -337,7 +383,6 @@ class EconomyConfig(BaseModel):
     treatments: dict[str, Treatment]
     packs: dict[str, Pack]
     inflation: Inflation
-    selling: Selling
     duplicates: Duplicates
     rarity_decay: RarityDecay
     upgrades: Upgrades = Upgrades(chance=0, cost={})
@@ -350,6 +395,9 @@ class EconomyConfig(BaseModel):
     pity: Pity = Pity()
     reveal: Reveal = Reveal()
     free_pack: FreePack = FreePack()
+    streak: Streak = Streak()
+    ladder: Ladder = Ladder()
+    play: Play = Play()
     limits: Limits = Limits()
     onboarding: Onboarding = Onboarding()
     rtp: Rtp
@@ -382,6 +430,12 @@ class EconomyConfig(BaseModel):
                 raise ValueError(f"bad onboarding tour id {t!r}")
         if self.free_pack.pack and self.free_pack.pack not in self.packs:
             raise ValueError(f"free_pack.pack {self.free_pack.pack!r} is not a pack")
+        for where, pack in (("free_pack.timed_pack", self.free_pack.timed_pack), ("streak.daily_pack", self.streak.daily_pack)):
+            if pack and pack not in self.packs:
+                raise ValueError(f"{where} {pack!r} is not a pack")
+        lids = [s.id for s in self.ladder.steps]
+        if len(set(lids)) != len(lids):
+            raise ValueError("ladder step ids must be unique")
         # Every reward is packs (v0.9.0): each must name a pack that exists.
         named = [("milestones", m.reward.pack) for m in self.milestones]
         named += [(f"goal {g.id!r}", g.reward.pack) for g in self.goals.templates]
@@ -392,6 +446,8 @@ class EconomyConfig(BaseModel):
             named.append(("mastery.reward", self.mastery.reward.pack))
         if self.onboarding.tours_reward:
             named.append(("onboarding.tours_reward", self.onboarding.tours_reward.pack))
+        named += [(f"streak.rewards every {r.every}", r.pack) for r in self.streak.rewards]
+        named += [(f"ladder step {s.id!r}", s.reward.pack) for s in self.ladder.steps]
         for where, pack in named:
             if pack not in self.packs:
                 raise ValueError(f"{where}: reward names an unknown pack {pack!r}")
@@ -534,20 +590,76 @@ def load(path: Path = CONFIG_PATH) -> EconomyConfig:
         return EconomyConfig.model_validate(tomllib.load(f))
 
 
+def first_error(exc: Exception) -> str:
+    """One short line for what is wrong with a config file: the place and message of the first
+    validation error, or the parser's (or the system's) own message."""
+    if isinstance(exc, ValidationError):
+        errors = exc.errors()
+        if errors:
+            where = ".".join(str(part) for part in errors[0].get("loc", ()))
+            what = str(errors[0].get("msg", "not valid"))
+            return f"{where}: {what}" if where else what
+    return (str(exc).strip() or type(exc).__name__).splitlines()[0].rstrip(".")
+
+
+def own_config_warning(exc: Exception) -> str:
+    """What the page shows once when the player's own file was not usable."""
+    return f"Your own economy.toml could not be read: {first_error(exc)}. The built-in numbers are used."
+
+
+def load_with_fallback(path: Path, builtin: Path) -> tuple[EconomyConfig, str | None]:
+    """The config of `path` and no warning. When `path` is a player's own copy (it is not the
+    built-in file) and cannot be read, parsed or validated: the built-in config and the warning.
+    The built-in file itself is never forgiven: from source it IS `path`, and a mistake in it
+    must fail loudly."""
+    if path == builtin:
+        return load(path), None
+    try:
+        return load(path), None
+    except Exception as exc:  # OSError, tomllib.TOMLDecodeError, ValidationError
+        return load(builtin), own_config_warning(exc)
+
+
 _cache: tuple[float, EconomyConfig] | None = None
+_warning: str | None = None
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        if path == BUILTIN_PATH:
+            raise
+        return -1.0  # the player's own copy went away while the app runs: the built-in one is used
 
 
 def get_config() -> EconomyConfig:
-    """Current config, reloaded when the file's mtime changes. A broken edit keeps the last good one."""
-    global _cache
-    mtime = CONFIG_PATH.stat().st_mtime
+    """Current config, reloaded when the file's mtime changes. A broken edit keeps the last good one.
+
+    The built program with a player's own copy (v0.10.0): a copy that is not valid (an old one
+    with settings that are gone, a typing mistake) does not stop the app. The built-in file is
+    used, a warning is logged and kept for the page (`config_warning()`), and the copy is read
+    again as soon as it changes, so a repaired file takes over and the warning goes away."""
+    global _cache, _warning
+    mtime = _mtime(CONFIG_PATH)
     if _cache is None or _cache[0] != mtime:
+        import logging
+
+        log = logging.getLogger("mco.economy")
         try:
-            _cache = (mtime, load())
+            cfg, warning = load_with_fallback(CONFIG_PATH, BUILTIN_PATH)
         except Exception:
             if _cache is None:
                 raise
-            import logging
-
-            logging.getLogger("mco.economy").exception("economy.toml invalid; keeping previous config")
+            log.exception("economy.toml invalid; keeping previous config")
+        else:
+            if warning:
+                log.warning("%s (%s)", warning, CONFIG_PATH)
+            _cache, _warning = (mtime, cfg), warning
     return _cache[1]
+
+
+def config_warning() -> str | None:
+    """The warning about the player's own economy.toml, or None. Loads the config if needed."""
+    get_config()
+    return _warning

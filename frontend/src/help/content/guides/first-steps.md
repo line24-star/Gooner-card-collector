@@ -14,7 +14,7 @@ A quick path from an empty app to your first rare card.
    of your versions: a hint that is usually right, not always.
    [See the packs page](#tour:packs)
 3. **Check in.** Everything you can claim is in the side bar of **Home**, under **To claim** (below
-   the page in a narrow window). Press **Claim** on the daily check-in, then claim your **free pack**.
+   the page in a narrow window). Press **Check in** on the daily check-in, then **Claim** your **free pack**.
    It lands in your packs, sealed; the first row of the side bar counts them and has an **Open** button.
 4. **Tag what you pulled.** Open **Organize** and tag your cards. Type a tag and press **Enter**,
    or press **1** to **9** for one of your most used tags. Every tag earns coins, and rarer cards

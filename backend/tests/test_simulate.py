@@ -104,7 +104,7 @@ def test_tags_pay_the_list_then_the_floor():
     before = s.earned["tag"]
     assert s.tag_card(rush=True)
     assert s.earned["tag"] - before == sum(
-        eco.tag_reward(cfg, k, cfg.treatments["foil"].multiplier, True, True) for k in range(t.max_paid_tags))
+        eco.tag_reward(cfg, k, cfg.treatments["foil"].multiplier, True) for k in range(t.max_paid_tags))
     assert not s.tag_card(rush=False)  # nothing pulled, nothing to tag
 
 

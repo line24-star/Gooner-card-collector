@@ -7,6 +7,8 @@
     .venv\\Scripts\\python -m tools.simulate --audit --set market.base_value=9 --set tagging.floor=2
     .venv\\Scripts\\python -m tools.simulate --report                 # the v0.9.0 table: packs a day by period, coins by source
     .venv\\Scripts\\python -m tools.simulate --loop                   # does one tag a card pay for the next pack?
+    .venv\\Scripts\\python -m tools.simulate --compare                # the v0.10.0 table: v0.9.0 rules against today's
+    .venv\\Scripts\\python -m tools.simulate --player regular --miss 0.15   # a player who skips days (freezes, halving)
 
 Uses the live config/economy.toml and the pure rules in app/game/ (economy, packs, market, goals),
 so a tuning change shows up here immediately. `--set section.key=value` tries a change without
@@ -33,7 +35,26 @@ What is modelled
   - Tagging: `tags_per_card` tags on every pulled card, paid by economy.tag_reward (list, then the
     floor up to max_paid_tags). The daily tag rush starts with the first tag of the day and lasts
     tagging.rush_minutes of session time.
-  - Reviews: a tagged card that gets a new best treatment (pack, fuse or upgrade) pays once.
+  - Reviews: a tagged card that gets a new best treatment (pack, fuse or upgrade) can be reviewed
+    once. v0.10.0 (decision D2): a review pays no coins (tagging.upgrade_review = 0), so the player
+    reviews only while a review goal is open; with a paying review (--set tagging.upgrade_review=25)
+    every one is done, as before.
+  - v0.10.0, reasons to come back (game/retention.py, the same rules as the server):
+      the timed free pack   one with every market tick, at most free_pack.timer_cap waiting; taken
+                            at the start of every visit
+      the streak            grows without a cap; packs on every 7th and 30th day; the daily free
+                            pack is a Deluxe from day 7; a freeze every 7 days covers a missed day;
+                            a break halves it. `--miss P` lets the player skip a day with chance P
+      the pack ladder       steps for packs opened today and paid tags added today; claimed when
+                            reached; a pack the ladder paid does not count for the ladder.
+                            The player goes for whichever open step is nearer in time: the
+                            next tag step (untagged cards first, then one more paying tag on
+                            tagged cards) or the next pack step (buying packs). Without an open
+                            pack step, an open tag step comes before the next bought pack.
+                            `--no-ladder-tags` switches that off: then tags are added only
+                            when the coins are gone, as in v0.9.0
+    `--compare` plays the six rows of the audit with the v0.9.0 rules (V090_RULES) and with
+    today's, and prints both.
   - Shop deal: each session falls into one deal window (services/offers.deal: one pack type,
     20-40% off, deal.per_window times). The player takes it whenever the coins are there.
   - The daily free pack (after the check-in, which pays nothing since v0.9.0), ingest rewards for
@@ -70,18 +91,23 @@ import random
 import sys
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from app.game import config as config_mod
 from app.game import economy as eco
 from app.game import goals as gl
 from app.game import market as mk
 from app.game import mastery as ms
+from app.game import retention as rt
 from app.game.config import EconomyConfig, Pack, get_config
 from app.game.packs import PoolItem, Pull, ends_dry_run, pull_value, roll_treatment
 
-SOURCES = ("tag", "review", "sell", "offer", "ingest")  # v0.9.0: the only things that pay coins
-REWARDS = ("milestone", "goal", "daily", "mastery", "onboarding")  # these pay sealed packs
+SOURCES = ("tag", "review", "sell", "offer", "ingest")  # v0.9.0: the only things that pay coins (review: 0 since v0.10.0)
+REWARDS = ("milestone", "goal", "daily", "mastery", "onboarding", "streak", "ladder")  # these pay sealed packs
+# The rules of v0.9.0, as --set overrides: no timed pack, no streak rewards or freezes, no ladder, a paying review.
+V090_RULES = ("tagging.upgrade_review=25", "tagging.first_tag=30", "free_pack.timer_cap=0", "ladder.steps=[]",
+              "streak.rewards=[]", "streak.daily_pack_from=0", "streak.freeze_every=0")
+DAY_ZERO = date.fromisoformat("2026-01-01").toordinal()  # day numbers become dates for the streak rules
 POLICIES = ("seller", "hoarder", "fuser")
 WEIGHT_SCALE = 1024  # pull weights are kept as whole numbers so the weight trees stay exact
 DEFAULT_START = "2026-11-16"  # the market's cycles depend on the date: a fixed one keeps runs repeatable
@@ -94,6 +120,8 @@ class Archetype:
     sessions: int  # visits per day (each has its own deal window and market tick)
     tags_per_card: int
     deep_tags: int = 0  # with nothing else to do, keeps adding tags to tagged cards up to this many (0 = doesn't)
+    miss: float = 0.0  # chance to skip a day altogether (v0.10.0: what the streak's freezes are for)
+    ladder_tags: bool = True  # goes for the ladder's open tag steps before buying the next pack
 
 
 ARCHETYPES = {
@@ -281,6 +309,11 @@ class Day:
     reward_packs: int = 0  # cumulative packs received as rewards (v0.9.0), the free daily pack not counted
     reward_by: dict = field(default_factory=dict)  # the same by source (REWARDS), cumulative
     reward_worth: int = 0  # what those packs cost at base prices, cumulative
+    bought: int = 0  # cumulative packs bought (v0.10.0: packs = bought + free_packs + reward_opened)
+    free_packs: int = 0  # cumulative free packs opened (the daily one and the timed ones)
+    reward_opened: int = 0  # cumulative reward packs opened
+    tags: int = 0  # cumulative paid tags
+    present: bool = True  # False: the player skipped this day
 
 
 @dataclass
@@ -310,6 +343,7 @@ class Sim:
         self.rng = random.Random(seed)  # packs and upgrade attempts
         self.issue_rng = random.Random(seed * 7919 + 1)  # print runs: the same library for every player type
         self.misc_rng = random.Random(seed * 7919 + 2)  # deals, offers, wanted cards
+        self.att_rng = random.Random(seed * 7919 + 3)  # which days the player skips (Archetype.miss)
         self.book = Book(cfg, media + new_media * days + 1)
         for _ in range(media):
             self._issue()
@@ -330,6 +364,17 @@ class Sim:
         self.reward_worth = 0
         self.dry = 0  # packs in a row without a pity treatment
         self.streak = 0
+        self.freezes = 0
+        self.last_checkin: int | None = None  # the day of the last check-in
+        self.backlog = 0  # new files that arrived on skipped days
+        self.timer_since: int | None = None  # the timed free pack: the tick it was last looked at
+        self.timer_wait = 0
+        self.inv_ladder: dict[str, int] = dict.fromkeys(cfg.packs, 0)  # sealed packs the ladder paid
+        self.ladder_claimed: set[str] = set()
+        self.ladder_packs = 0  # packs opened today that count for the ladder
+        self.opened = dict.fromkeys(("bought", "free", "reward"), 0)
+        self.tags_total = 0
+        self.review_pays = cfg.tagging.upgrade_review > 0
         self.fused = self.upgrades = 0
         self.week = gl.Counters()
         self.today = gl.Counters()
@@ -356,7 +401,8 @@ class Sim:
         self.flip = False  # endgame: alternate packs and upgrade attempts
         self.extras = dict.fromkeys(("deal_packs", "deal_saved", "goals_offered", "goals_claimed", "offers_taken",
                                      "copies_sold", "wanted_sold", "attempts", "daily_offered", "daily_claimed",
-                                     "goal_fuses", "goal_tags"), 0)
+                                     "goal_fuses", "goal_tags", "days_missed", "freezes_used", "streak_breaks",
+                                     "timed_packs", "reviews_skipped"), 0)
         self.result = Result(cfg, arch, policy, media, seed)
 
     # ------------------------------------------------------------ small helpers
@@ -375,18 +421,21 @@ class Sim:
 
     def _grant(self, source: str, packs: list[dict]) -> None:
         """A reward: sealed packs into the inventory (services/rewards.grant_packs)."""
+        inv = self.inv_ladder if source == "ladder" else self.inv
         for p in packs:
-            self.inv[p["pack"]] += p["count"]
+            inv[p["pack"]] += p["count"]
             self.reward_by[source] += p["count"]
         self.reward_worth += eco.packs_worth(self.cfg, packs)
 
     def open_reward_pack(self) -> bool:
-        """Open one sealed reward pack, the dearest kind first. False when the inventory is empty."""
+        """Open one sealed reward pack, the dearest kind first. False when the inventory is empty.
+        A pack the ladder paid is opened like any other, but does not count for the ladder."""
         for pid in sorted(self.inv, key=lambda p: -self.cfg.packs[p].base_cost):
-            if self.inv[pid] > 0:
-                self.inv[pid] -= 1
-                self.open_pack(self.cfg.packs[pid], 0, free=True)
-                return True
+            for inv, source in ((self.inv, "reward"), (self.inv_ladder, "ladder")):
+                if inv[pid] > 0:
+                    inv[pid] -= 1
+                    self.open_pack(self.cfg.packs[pid], 0, free=True, source=source)
+                    return True
         return False
 
     @property
@@ -451,6 +500,8 @@ class Sim:
         """Something the goals count happened: it counts for the week and for the day."""
         for c in (self.week, self.today):
             setattr(c, what, getattr(c, what) + n)
+        if what == "tags":
+            self.tags_total += n
 
     def _next_tag_pays(self, i: int) -> bool:
         c = self.book.cards[i]
@@ -493,6 +544,21 @@ class Sim:
     def _goal_wants(self, *kinds: str) -> bool:
         return any(g.kind in kinds for g, _, _ in self._open_goals())
 
+    def _ladder_wants_tags(self) -> bool:
+        """A tag step of today's ladder is open and nearer (in seconds of play) than the next pack
+        step, or no pack step is left: this player tags before buying the next pack."""
+        if not self.arch.ladder_tags:
+            return False
+        steps, tm = self.cfg.ladder.steps, self.times
+        tags = min((s.target - self.today.tags for s in steps if s.kind == "tags" and self.today.tags < s.target), default=None)
+        if tags is None:
+            return False
+        packs = min((s.target - self.ladder_packs for s in steps if s.kind == "packs" and self.ladder_packs < s.target), default=None)
+        if packs is None:
+            return True
+        per_tag = tm.tag + tm.card / max(1, self.arch.tags_per_card)
+        return tags * per_tag <= packs * tm.pack
+
     def mastery_points(self) -> int:
         cards = {self.tiers[t].id: len(s) for t, s in enumerate(self.by_best)}
         return ms.points(self.cfg, cards, self.fused)
@@ -514,6 +580,10 @@ class Sim:
                 self.extras["daily_claimed" if daily else "goals_claimed"] += 1
                 self.extras[f"claimed:{g.id}"] = self.extras.get(f"claimed:{g.id}", 0) + 1
                 self._grant("daily" if daily else "goal", eco.pack_list(cfg, [g.reward]))
+        for s in cfg.ladder.steps:  # v0.10.0: the pack ladder of the day, claimed when reached
+            if s.id not in self.ladder_claimed and (self.ladder_packs if s.kind == "packs" else self.today.tags) >= s.target:
+                self.ladder_claimed.add(s.id)
+                self._grant("ladder", eco.pack_list(cfg, [s.reward]))
         level = ms.level_for(cfg, self.mastery_points())
         while self.mastery_paid < level:
             self.mastery_paid += 1
@@ -528,8 +598,10 @@ class Sim:
 
     # ------------------------------------------------------------ actions
 
-    def open_pack(self, pack: Pack, cost: int, free: bool = False) -> None:
+    def open_pack(self, pack: Pack, cost: int, free: bool = False, source: str | None = None) -> None:
+        """`source`: "bought", "free" (the daily and the timed pack), "reward" or "ladder"."""
         cfg = self.cfg
+        source = source or ("free" if free else "bought")
         self.coins -= cost
         self.spent_packs += cost
         pulls = roll_fast(cfg, pack, self.book, self.completeness, self.rng, eco.pity_multiplier(cfg, self.dry))
@@ -538,6 +610,9 @@ class Sim:
             self.free += 1  # a free pack doesn't raise prices
         else:
             self.bought += 1
+        self.opened["reward" if source == "ladder" else source] += 1
+        if source != rt.LADDER_SOURCE:
+            self.ladder_packs += 1  # a pack the ladder paid never counts for the ladder
         self._count("opens")
         for p in pulls:
             tier = cfg.treatments[p.treatment].tier
@@ -558,7 +633,7 @@ class Sim:
                     continue  # tagged meanwhile, or listed again under its better treatment
                 mult = self.tiers[tier].multiplier
                 n = self.arch.tags_per_card
-                coins = sum(eco.tag_reward(cfg, k, mult, True, rush) for k in range(n))
+                coins = sum(eco.tag_reward(cfg, k, mult, rush) for k in range(n))
                 before = self._score(c)
                 c.tagged, c.tags = True, n
                 self.n_tagged += 1
@@ -582,7 +657,7 @@ class Sim:
             if c.tags >= limit:
                 self.shallow.pop()
                 continue
-            self._pay("tag", eco.tag_reward(self.cfg, c.tags, self.tiers[c.best].multiplier, True, rush))
+            self._pay("tag", eco.tag_reward(self.cfg, c.tags, self.tiers[c.best].multiplier, rush))
             c.tags += 1
             self._count("tags")
             self._after()
@@ -597,7 +672,7 @@ class Sim:
                 self.payable.pop()
                 continue
             c = self.book.cards[i]
-            self._pay("tag", eco.tag_reward(self.cfg, c.tags, self.tiers[c.best].multiplier, True, rush))
+            self._pay("tag", eco.tag_reward(self.cfg, c.tags, self.tiers[c.best].multiplier, rush))
             c.tags += 1
             self._count("tags")
             self.extras["goal_tags"] += 1
@@ -719,9 +794,19 @@ class Sim:
         """One visit. Returns (seconds used, seconds left over with nothing to do)."""
         cfg, tm = self.cfg, self.times
         left = budget
-        if first and cfg.free_pack.pack and self.streak >= cfg.free_pack.min_streak:
-            self.open_pack(cfg.packs[cfg.free_pack.pack], 0, free=True)
+        daily = rt.daily_free_pack(cfg, self.streak)  # a Deluxe from day 7 of the streak
+        if first and daily and self.streak >= cfg.free_pack.min_streak:
+            self.open_pack(cfg.packs[daily], 0, free=True)
             left -= tm.pack
+        # v0.10.0: the timed free packs that arrived since the last visit (at most the cap)
+        cap, timed = cfg.free_pack.timer_cap, rt.timed_pack_id(cfg)
+        if cap > 0 and timed:
+            waiting = rt.timer_waiting(cap, self.timer_since, self.timer_wait, self.tick)
+            self.timer_since, self.timer_wait = self.tick, 0
+            for _ in range(waiting):
+                self.extras["timed_packs"] += 1
+                self.open_pack(cfg.packs[timed], 0, free=True)
+                left -= tm.pack
         # This visit's deal window: one pack type, cheaper, a few times.
         deal_pack = deal_left = None
         if cfg.deal.hours > 0:
@@ -738,14 +823,30 @@ class Sim:
                 left -= tm.offer
         rush_until = None  # session seconds left when the rush ends
         idle = 0.0
+
+        def rush_on() -> bool:
+            """Is the tag rush running? The first tag of the day starts it."""
+            nonlocal rush_until
+            if first and rush_until is None and cfg.tagging.rush_minutes > 0 and self._has_untagged():
+                rush_until = left - cfg.tagging.rush_minutes * 60
+            return rush_until is not None and left > rush_until
+
         while left > 0:
-            if self.reviews:
+            # v0.10.0 (D2): a review pays nothing, so it is done only for a review goal
+            if self.reviews and (self.review_pays or self._goal_wants("review")):
                 self.review()
                 left -= tm.review
                 continue
             if self.open_reward_pack():  # sealed packs from rewards: opened before anything is bought
                 left -= tm.pack
                 continue
+            if self._ladder_wants_tags():  # v0.10.0: a tag step of the ladder comes before the next bought pack
+                if self.tag_card(rush=rush_on()):
+                    left -= tm.card + tm.tag * self.arch.tags_per_card
+                    continue
+                if self.tag_for_goal(rush=rush_on()):
+                    left -= tm.tag
+                    continue
             if deal_left:
                 price = deal_price(cfg, self.pack_cost(deal_pack), discount)
                 if self.coins >= price:
@@ -776,9 +877,7 @@ class Sim:
                     self.sell_duplicates()
                     left -= tm.sell
                 continue
-            if first and rush_until is None and cfg.tagging.rush_minutes > 0 and self._has_untagged():
-                rush_until = left - cfg.tagging.rush_minutes * 60  # the first tag of the day starts the rush
-            if self.tag_card(rush=rush_until is not None and left > rush_until):
+            if self.tag_card(rush=rush_on()):  # the first tag of the day starts the rush
                 left -= tm.card + tm.tag * self.arch.tags_per_card
                 continue
             if self._goal_wants("tag") and self.tag_for_goal(rush=rush_until is not None and left > rush_until):
@@ -804,15 +903,33 @@ class Sim:
         if week != self.week_no:
             self.week_no, self.week, self.week_picks = week, gl.Counters(), None
         self.day_no, self.today, self.day_picks = d, gl.Counters(), None
+        self.ladder_claimed, self.ladder_packs = set(), 0  # the ladder starts again every day
+        if d > 1 and self.arch.miss > 0 and self.att_rng.random() < self.arch.miss:
+            # a skipped day: the market moves on, the files pile up, nothing else happens
+            for _ in range(self.ticks_per_day):
+                self._tick()
+            self.backlog += self.new_media
+            self.extras["days_missed"] += 1
+            self._record(d, 0.0, 0.0, present=False)
+            return
         self._pick_goals()
-        if d > 1:  # new photos keep arriving
+        if d > 1:  # new photos keep arriving (those of skipped days are scanned now, within today's limits)
             paid = 0
-            for n in range(self.new_media):
+            for n in range(self.new_media + self.backlog):
                 self._issue()
                 r = eco.ingest_reward(cfg, "image", initial_scan=False, paid_today=paid, files_today=n)
                 paid += r
                 self._pay("ingest", r)
-        self.streak += 1  # the check-in: no coins since v0.9.0, it unlocks the free pack
+            self.backlog = 0
+        # the check-in: no coins since v0.9.0. v0.10.0: the streak with its freezes and its packs
+        step = rt.streak_step(cfg, self.streak, self.freezes,
+                              date.fromordinal(DAY_ZERO + self.last_checkin) if self.last_checkin else None,
+                              date.fromordinal(DAY_ZERO + d))
+        self.streak, self.freezes, self.last_checkin = step.days, step.freezes, d
+        self.extras["freezes_used"] += step.freezes_used
+        self.extras["streak_breaks"] += step.broken_from is not None
+        if step.rewards:
+            self._grant("streak", step.rewards)
         if d == 1:  # the tours are done on the first day: their packs come once
             self._grant("onboarding", eco.pack_list(cfg, [cfg.onboarding.tours_reward]))
         used = idle = 0.0
@@ -825,7 +942,7 @@ class Sim:
             idle += i
         self._record(d, used, idle)
 
-    def _record(self, d: int, used: float, idle: float) -> None:
+    def _record(self, d: int, used: float, idle: float, present: bool = True) -> None:
         cards = self.book.cards
         n = len(cards)
         pulled = self.book.owned.count / n
@@ -840,6 +957,8 @@ class Sim:
             value=sum(self.price(i, t) * k for i in self.owned_ids for t, k in enumerate(cards[i].owned) if k),
             index=self.index, fused=self.fused, upgrades=self.upgrades, pack_cost=self.pack_cost(),
             reward_packs=sum(self.reward_by.values()), reward_by=dict(self.reward_by), reward_worth=self.reward_worth,
+            bought=self.opened["bought"], free_packs=self.opened["free"], reward_opened=self.opened["reward"],
+            tags=self.tags_total, present=present,
         ))
 
     def what_is_left(self) -> dict:
@@ -921,6 +1040,10 @@ def summarize(res: Result, horizon: int) -> dict:
         "reward_by_per_day": {k: v / n for k, v in last.reward_by.items()},
         "packs_per_day_last_week": (last.packs - (before.packs if before else 0)) / len(tail),
         "packs_per_day": last.packs / n,
+        "bought_per_day": last.bought / n,
+        "free_per_day": last.free_packs / n,
+        "reward_opened_per_day": last.reward_opened / n,
+        "tags_per_day": last.tags / n,
         "coins": last.coins,
         "net_per_day_last_week": (tail_earned - tail_spent) / len(tail),
         "income_per_day_last_week": tail_earned / len(tail),
@@ -1082,10 +1205,10 @@ def print_report(cfg: EconomyConfig, args) -> None:
 class _LoopSim(Sim):
     """A Sim that notes, for every Standard pack bought, what tagging its cards is worth."""
 
-    def open_pack(self, pack: Pack, cost: int, free: bool = False) -> None:
+    def open_pack(self, pack: Pack, cost: int, free: bool = False, source: str | None = None) -> None:
         share = self.book.owned.count / len(self.book.cards)
         n0, waiting = len(self.owned_ids), dict(self.reviews)
-        super().open_pack(pack, cost, free)
+        super().open_pack(pack, cost, free, source)
         t = self.arch.tags_per_card
         worth = sum(eco.card_tagging_value(self.cfg, t, self.tiers[self.book.cards[i].best].multiplier)
                     for i in self.owned_ids[n0:])
@@ -1121,6 +1244,82 @@ def print_loop(cfg: EconomyConfig, args) -> None:
             n = args.seeds
             row = " ".join(f"{(e / s * 100 if s else float('nan')):>5.0f}" for e, s in zip(earn, spent))
             print(f"{media:>6} {tags:>4} | {pulled / n:>6.0%} {packs / n:>6.0f} {minutes / n:>7.0f} |               {row}")
+
+
+# ---------------------------------------------------------------- the v0.10.0 comparison
+
+COMPARE_ROWS = ((2000, "regular", "seller"), (2000, "regular", "fuser"), (2000, "casual", "seller"),
+                (200, "regular", "seller"), (200, "regular", "fuser"), (10000, "regular", "seller"))
+
+
+def measure(cfg: EconomyConfig, media: int, player, policy: str, days: int, seeds: int, new_media: int = 2,
+            start: str = DEFAULT_START, first: int = 30) -> dict:
+    """Averages over seeds 1..`seeds`: packs a day (all, and by where they came from) over the
+    first `first` days and over the whole run, coins a day by source, tags a day, and the end state."""
+    keys = ("packs", "bought", "free", "reward", "tags")
+    out = {f"{k}_first": 0.0 for k in keys} | {f"{k}_all": 0.0 for k in keys}
+    out |= {k: 0.0 for k in ("tag", "review", "ingest", "market", "tagged", "compl", "idle", "missed", "breaks", "frozen")}
+    out |= {f"rw_{k}": 0.0 for k in REWARDS}
+    full: list[int | None] = []
+    for seed in range(1, seeds + 1):
+        res = simulate(cfg, media, player, policy, days, seed, new_media, start)
+        d = res.days
+        a, z = d[min(first, len(d)) - 1], d[-1]
+        for k, attr in (("packs", "packs"), ("bought", "bought"), ("free", "free_packs"), ("reward", "reward_opened"), ("tags", "tags")):
+            out[f"{k}_first"] += getattr(a, attr) / min(first, len(d))
+            out[f"{k}_all"] += getattr(z, attr) / len(d)
+        for k in ("tag", "review", "ingest"):
+            out[k] += z.earned[k] / len(d)
+        out["market"] += (z.earned["sell"] + z.earned["offer"]) / len(d)
+        for k in REWARDS:
+            out[f"rw_{k}"] += z.reward_by[k] / len(d)
+        out["tagged"] += z.tagged
+        out["compl"] += z.completeness
+        out["idle"] += sum(1 for x in d if x.idle_s > 0) / len(d)
+        out["missed"] += res.extras["days_missed"] / len(d)
+        out["breaks"] += res.extras["streak_breaks"]
+        out["frozen"] += res.extras["freezes_used"]
+        full.append(res.first_pulled.get(1.0))
+    out = {k: v / seeds for k, v in out.items()}
+    done = [f for f in full if f]
+    out["full"] = sum(done) / len(done) if len(done) == seeds else None
+    return out
+
+
+def print_compare(before: EconomyConfig, after: EconomyConfig, args) -> None:
+    """The six rows of the v0.9.0 audit, played with the v0.9.0 rules and with today's."""
+    days, seeds = args.days, args.seeds
+    rows = [(m, p, pol, measure(before, m, p, pol, days, seeds, args.new_media, args.start),
+             measure(after, m, p, pol, days, seeds, args.new_media, args.start)) for m, p, pol in COMPARE_ROWS]
+
+    def pair(b: dict, a: dict, key: str, fmt: str = ".1f") -> str:
+        return f"{format(b[key], fmt)} → {format(a[key], fmt)}"
+
+    print(f"\nv0.9.0 rules → v0.10.0 rules · {days} days · seeds 1..{seeds} · {args.new_media} new files a day")
+    print("\nPacks a day (all packs opened), days 1-30 and the whole run; by where they came from, days 1-30:")
+    print(f"{'cards':>6} {'player':>8} {'policy':>7} | {'d1-30':>13} {'d1-' + str(days):>13} | {'bought':>13} {'free':>11} {'reward':>11} | "
+          f"{'not bought : bought, d1-30':>26}")
+    for m, p, pol, b, a in rows:
+        def ratio(x: dict) -> float:
+            return (x["free_first"] + x["reward_first"]) / x["bought_first"] if x["bought_first"] else float("inf")
+        print(f"{m:>6} {p:>8} {pol:>7} | {pair(b, a, 'packs_first'):>13} {pair(b, a, 'packs_all'):>13} | "
+              f"{pair(b, a, 'bought_first'):>13} {pair(b, a, 'free_first'):>11} {pair(b, a, 'reward_first'):>11} | "
+              f"{ratio(b):>11.2f} → {ratio(a):<11.2f}")
+    print(f"\nCoins a day by source over the {days} days, and paid tags a day:")
+    print(f"{'cards':>6} {'player':>8} {'policy':>7} | {'tags':>13} {'reviews':>11} {'scans':>9} {'market':>13} {'all':>13} | {'paid tags/day':>13}")
+    for m, p, pol, b, a in rows:
+        b2, a2 = dict(b, all=b["tag"] + b["review"] + b["ingest"] + b["market"]), dict(a, all=a["tag"] + a["review"] + a["ingest"] + a["market"])
+        print(f"{m:>6} {p:>8} {pol:>7} | {pair(b, a, 'tag', '.0f'):>13} {pair(b, a, 'review', '.0f'):>11} {pair(b, a, 'ingest', '.0f'):>9} "
+              f"{pair(b, a, 'market', '.0f'):>13} {pair(b2, a2, 'all', '.0f'):>13} | {pair(b, a, 'tags_all'):>13}")
+    print(f"\nReward packs a day by source (v0.10.0 rules), and the end of day {days}:")
+    print(f"{'cards':>6} {'player':>8} {'policy':>7} | {'daily':>5} {'weekly':>6} {'level':>5} {'miles.':>6} {'streak':>6} {'ladder':>6} | "
+          f"{'tagged':>13} {'completeness':>15} {'fully pulled':>13} {'idle days':>11}")
+    for m, p, pol, b, a in rows:
+        def when(x: dict) -> str:
+            return f"{x['full']:.0f}" if x["full"] else f">{days}"
+        print(f"{m:>6} {p:>8} {pol:>7} | {a['rw_daily']:>5.2f} {a['rw_goal']:>6.2f} {a['rw_mastery']:>5.2f} {a['rw_milestone']:>6.2f} "
+              f"{a['rw_streak']:>6.2f} {a['rw_ladder']:>6.2f} | {pair(b, a, 'tagged', '.0%'):>13} {pair(b, a, 'compl', '.1%'):>15} "
+              f"{when(b) + ' → ' + when(a):>13} {pair(b, a, 'idle', '.0%'):>11}")
 
 
 # ---------------------------------------------------------------- command line
@@ -1161,14 +1360,26 @@ def main() -> None:
     ap.add_argument("--audit", action="store_true", help="run the whole grid and print the audit tables")
     ap.add_argument("--report", action="store_true", help="the v0.9.0 table: packs a day by period, coins by source (180 days)")
     ap.add_argument("--loop", action="store_true", help="does one tag a card pay for the next pack?")
-    ap.add_argument("--seeds", type=int, default=6, help="seeds 1..N to average over (--report, --loop)")
+    ap.add_argument("--compare", action="store_true", help="the v0.10.0 table: the six audit rows, v0.9.0 rules against today's")
+    ap.add_argument("--v090", action="store_true", help="play with the v0.9.0 rules (no timed pack, streak rewards or ladder; a paying review)")
+    ap.add_argument("--miss", type=float, default=0.0, help="chance that the player skips a day (0..1)")
+    ap.add_argument("--no-ladder-tags", action="store_true", help="the player does not go for the ladder's tag steps")
+    ap.add_argument("--seeds", type=int, default=6, help="seeds 1..N to average over (--report, --loop, --compare)")
     ap.add_argument("--sizes", type=int, nargs="+", default=[200, 2000, 20000])
     ap.add_argument("--players", nargs="+", choices=sorted(ARCHETYPES), default=["casual", "regular", "heavy"])
     ap.add_argument("--horizons", type=int, nargs="+", default=[1, 7, 30, 90])
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    cfg = config_with(args.set)
+    cfg = config_with([*(V090_RULES if args.v090 else ()), *args.set])
+    if args.miss or args.no_ladder_tags:
+        for name, a in list(ARCHETYPES.items()):
+            ARCHETYPES[name] = Archetype(a.name, a.minutes, a.sessions, a.tags_per_card, a.deep_tags, args.miss,
+                                         not args.no_ladder_tags)
+    if args.compare:
+        args.days = args.days or 180
+        print_compare(config_with([*args.set, *V090_RULES]), config_with(args.set), args)
+        return
     if args.report or args.loop:
         args.days = args.days or 180
         if args.sizes == [200, 2000, 20000]:
@@ -1185,7 +1396,7 @@ def main() -> None:
     args.days = args.days or 30
     base = ARCHETYPES[args.player]
     arch = Archetype(base.name, args.minutes or base.minutes, base.sessions, args.tags_per_card or base.tags_per_card,
-                     base.deep_tags)
+                     base.deep_tags, base.miss, base.ladder_tags)
     print_run(Sim(cfg, args.media, arch, args.policy, args.seed, args.new_media, args.days, args.start).run(args.days))
 
 

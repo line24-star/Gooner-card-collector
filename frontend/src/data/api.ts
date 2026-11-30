@@ -70,10 +70,32 @@ export interface ApiCard {
   fuse_options?: FuseOption[]
 }
 
-export interface ApiWallet {
+export interface ApiFreePack {
+  pack: string | null; available?: boolean; claimed_today?: boolean; needs_checkin?: boolean
+  daily_pack?: string | null; daily_available?: boolean; count?: number; has_media?: boolean
+  timed?: { pack: string | null; waiting: number; cap: number; every_hours: number; next_at: string | null; newest_at?: string | null }
+}
+
+/** What a check-in did or would do (v0.10.0). */
+export interface ApiCheckinOutcome {
+  streak_days: number; freeze_used?: number; streak_broken_from?: number | null; freeze_earned?: boolean
+  reward?: { pack: string; count: number }[]
+}
+
+/** The streak fields the wallet, the chase and the check-in's answer share (v0.10.0). */
+export interface ApiStreak {
+  streak_days?: number
+  freezes?: number; max_freezes?: number; freeze_every?: number
+  checked_in_today?: boolean; streak_at_risk?: boolean
+  next_streak_reward?: { at_day: number; in_days: number; reward: { pack: string; count: number }[] } | null
+  streak_pending?: ApiCheckinOutcome | null
+  last_checkin?: (ApiCheckinOutcome & { day: string }) | null
+  daily_pack?: string | null; daily_pack_from?: number; warn_hour?: number
+}
+
+export interface ApiWallet extends ApiStreak {
   coins: number
   packs_opened: number
-  streak_days?: number
   last_active_day?: string | null
   next_milestone?: { at: number; reward: { pack: string; count: number }[]; progress?: number; versions_needed?: number; cards?: number } | null
   /** v0.9.0: milestones reached and waiting to be claimed, and their packs in all. */
@@ -100,7 +122,8 @@ export interface ApiWallet {
   cards_tagged?: number
   copies?: Record<string, number>
   can_check_in?: boolean
-  free_pack?: { pack: string | null; available: boolean; claimed_today: boolean; needs_checkin: boolean }
+  free_pack?: ApiFreePack
+  pack_versions?: Record<string, number>
   /** v0.9.0: packs in a row without a Holo or Special. For looks only, it changes no odds. */
   dry_streak?: number
   [k: string]: unknown
@@ -165,8 +188,9 @@ export interface BuyResult { pack_id: string; bought: number; cost: number; coin
 export const buyPacksApi = (packId: string, count: number, idemKey: string, deal = false) =>
   post<BuyResult>(`/api/packs/${encodeURIComponent(packId)}/buy`, { count, deal }, { 'Idempotency-Key': idemKey })
 
-/** Put today's free pack, sealed, into the inventory (409 when there is none to claim). */
-export const claimFreePackApi = () => post<{ pack_id: string; inventory: Record<string, number> }>('/api/packs/free/claim')
+/** Put one free pack, sealed, into the inventory: the daily one first (409 when there is none to claim). */
+export const claimFreePackApi = () =>
+  post<{ pack_id: string; kind?: 'daily' | 'timed'; inventory: Record<string, number>; free_pack?: ApiFreePack }>('/api/packs/free/claim')
 
 /** What a scan would do, without starting one (v0.8.0). Completeness as fractions 0..1. */
 export interface ScanPreview {
@@ -291,7 +315,7 @@ export async function fetchCard(id: number): Promise<Card> {
 
 export const fetchWallet = () => request<ApiWallet>('/api/economy/wallet')
 export const fetchTags = () => request<ApiTagCount[]>('/api/tags')
-export const health = () => request<{ profile?: string }>('/api/health')
+export const health = () => request<{ profile?: string; window?: boolean }>('/api/health')
 export const scanStatus = () => request<ScanStatus>('/api/media/scan')
 
 interface ApiOpenResult {

@@ -13,8 +13,12 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..config import ROOT, settings
+from ..config import USER_ROOT, settings
 from ..models import AppState, MediaItem
+
+# The folder that holds the app's own data/ and profiles/ (the repository from source, the user
+# data folder in the built program). The tests replace this name.
+ROOT = USER_ROOT
 
 KEY = "media_dir"
 _override: Path | None = None

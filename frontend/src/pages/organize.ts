@@ -28,6 +28,7 @@ import { firstVisitTour } from '../help/index.ts'
 import { countdownText, startCountdowns } from '../ui/countdown.ts'
 import { openLightbox } from '../ui/lightbox.ts'
 import { overlayOpen } from '../ui/overlay.ts'
+import { fetchLadderHint } from './ladder.ts'
 import { attachTagSuggest } from '../ui/tagInput.ts'
 import { NO_PAUSE, pauseFrom, pauseText, quickLocked, removedTagText, type TagPause } from '../ui/tagPause.ts'
 
@@ -183,6 +184,7 @@ export const organizePage: Page = {
             ${BATCH_SIZES.map((n, i) => `<button class="btn${i || rushFirst ? ' btn-ghost' : ''}" type="button" data-batch="${n}"${i === 0 && !rushFirst ? ' data-focus' : ''}>${Math.min(n, left) === n ? `${n} cards` : `All ${left}`}</button>`)
               .filter((_, i) => i === 0 || BATCH_SIZES[i - 1] < left).join('')}
           </div>` : '<p>Every tag that pays is placed. New cards come out of packs.</p>'}
+        <p class="ladder-hint" data-el="ladder-hint" role="status"></p>
         <div class="organize-done-acts">
           <a class="btn${left ? ' btn-ghost' : ''}" href="#/packs">Open packs</a>
           <a class="btn btn-ghost" href="#/market">See the market</a>
@@ -225,6 +227,17 @@ export const organizePage: Page = {
       drawPause()
     }
 
+    /** The day's ladder on the done screen: asked once per finished batch, written again after every redraw. */
+    let hint: { key: string; text: Promise<string> } | null = null
+    function showLadderHint() {
+      const key = `${batchDone}:${session}`
+      if (!hint || hint.key !== key) hint = { key, text: fetchLadderHint('tags') }
+      void hint.text.then((line) => {
+        const at = stage.querySelector<HTMLElement>('[data-el="ladder-hint"]')
+        if (alive && at && line) at.textContent = `Today's ladder: ${line}`
+      })
+    }
+
     function render() {
       const c = queue[0]
       root.classList.toggle('is-done', !c)
@@ -241,6 +254,7 @@ export const organizePage: Page = {
       if (stage.dataset.key !== key || !c) {
         stage.dataset.key = key
         stage.innerHTML = c ? cardHTML(c, { size: 'xl' }) : doneHTML()
+        if (!c) showLadderHint()
         stage.querySelector<HTMLElement>('.card')?.setAttribute('title', 'Click for the full-screen view')
       } else {
         // The same card after one more tag: only the text on its face changes, so a video keeps playing.

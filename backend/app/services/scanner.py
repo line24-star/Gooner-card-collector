@@ -30,6 +30,7 @@ from ..models import AppState, CollectionEntry, MediaItem
 from .folders import current_media_dir
 from .ingest import ingest_path, mark_missing
 from .ingest import hash_file
+from . import thumbs
 from .rewards import ingest_day_status, ingest_today, slot_holdings, slots, slots_change
 from .wallet import local_user
 
@@ -256,6 +257,9 @@ def full_scan(media_dir: Path, *, stop: threading.Event | None = None, expect_cu
                     report["skipped"] += 1
             if completed:
                 report["missing"] = mark_missing(db, _present_paths(media_dir, [p for p, _ in files]))
+                # v0.10.0: thumbnails no card on record can ask for are deleted. A card whose file
+                # is missing is still on record, so its thumbnail stays (services/thumbs.sweep).
+                thumbs.sweep(set(db.scalars(select(MediaItem.sha256)).all()))
                 if report["missing"]:
                     _bump_media_version()
                 if initial and files:  # an empty folder doesn't use up the free initial import

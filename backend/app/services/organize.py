@@ -7,9 +7,9 @@ from ..game.config import get_config
 from ..game.media import normalize_tag
 from ..game.titles import normalize_title
 from ..models import MediaItem, Tag, User
-from . import tagpace
+from . import playlog, tagpace
 from .cards import card_out
-from .rewards import best_owned, note_milestones, refund_tag, reward_review, reward_tag
+from .rewards import best_owned, note_milestones, refund_tag, review_card, reward_tag
 
 
 class MediaNotFound(LookupError):
@@ -69,6 +69,7 @@ def add_tag(db: Session, user: User, media_id: int, name: str, parent: str | Non
         # a tag moves completeness only in the older modes ("tagged", "weighted"); a milestone it
         # reaches there becomes claimable, as after a pack
         milestones = note_milestones(db, user)
+        playlog.note(db, user, tags=1)  # v0.10.0, the play log: a tag added (paid or not)
     db.commit()
     if awarded > 0:
         tagpace.note_paid()
@@ -112,11 +113,13 @@ def set_title(db: Session, user: User, media_id: int, title: str | None) -> dict
 
 
 def review(db: Session, user: User, media_id: int) -> dict:
+    """Review a card pulled in a rarer treatment. v0.10.0 (D2): `reviewed` says whether this call
+    was the review; `coins_awarded` is 0 (a review pays no coins, it counts for the goals)."""
     media = _present(db, media_id)
     best = best_owned(db, user, media_id)
-    awarded = reward_review(db, user, media_id, best) if best else 0
+    done, awarded = review_card(db, user, media_id, best) if best else (False, 0)
     db.commit()
-    return {"coins_awarded": awarded, "coins": user.coins, "card": card_out(db, user, media)}
+    return {"reviewed": done, "coins_awarded": awarded, "coins": user.coins, "card": card_out(db, user, media)}
 
 
 def bulk_tag(db: Session, user: User, media_ids: list[int], name: str) -> dict:
@@ -127,7 +130,7 @@ def bulk_tag(db: Session, user: User, media_ids: list[int], name: str) -> dict:
     if len(ids) > get_config().limits.bulk_max_items:
         raise TooManyItems(len(ids))
     tag = _get_or_create(db, name)
-    applied, awarded = 0, 0
+    applied, awarded, added = 0, 0, 0
     for mid in ids:
         media = db.get(MediaItem, mid)
         if media is None or media.missing or best_owned(db, user, mid) is None:
@@ -136,8 +139,11 @@ def bulk_tag(db: Session, user: User, media_ids: list[int], name: str) -> dict:
             media.tags.append(tag)
             db.flush()
             awarded += reward_tag(db, user, media, tag.id, factor=get_config().tagging.bulk_multiplier)
+            added += 1
         applied += 1
     note_milestones(db, user)
+    if added:
+        playlog.note(db, user, tags=added)
     db.commit()
     # Bulk tagging is one deliberate action on cards the player picked: it is not counted by the
     # tagging pause and not held by it. The pause's state is in the reply all the same.

@@ -7,6 +7,7 @@ import {
 } from '../data/store.ts'
 import type { PackType } from '../data/types.ts'
 import { openInspect, wantedText } from '../pages/inspect.ts'
+import { fetchLadderHint } from '../pages/ladder.ts'
 import { confirmDialog, fuseDialog } from '../ui/confirm.ts'
 import { openPacks } from './opening.ts'
 
@@ -52,7 +53,9 @@ export function openFromInventory(pack: PackType, count: number, onClose: () => 
     // The card panel is a modal dialog: it opens above the overlay, and closing it leaves the overlay as it was.
     inspect: (id, price) => openInspect(id, undefined, price ? { focus: 'price' } : {}),
     wantedText: (card) => wantedText(card, card.treatment),
-    freePack: () => (getState().wallet.freePack.available ? 'ready' : null),
+    freePack: () => (getState().wallet.freePack.count > 0 ? 'ready' : null),
+    freeCount: () => getState().wallet.freePack.count,
+    ladderLine: () => fetchLadderHint('packs'),
     nextTreatment: (id) => {
       const tiers = [...getState().treatments].sort((a, b) => a.tier - b.tier)
       const i = tiers.findIndex((t) => t.id === id)

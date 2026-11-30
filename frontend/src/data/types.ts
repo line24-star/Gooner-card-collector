@@ -143,6 +143,43 @@ export interface PulledCard {
   treatmentName?: string
 }
 
+/** A reward: sealed packs of one kind. */
+export interface PackCountT { pack: string; count: number }
+
+/**
+ * The free packs (v0.10.0): today's (after the check-in) and the timed ones that arrive with the
+ * price updates, at most `timed.cap` waiting. `count` can be claimed now, one per claim; `pack` is
+ * what the next claim gives.
+ */
+export interface FreePack {
+  pack: string | null
+  available: boolean
+  claimedToday: boolean
+  needsCheckin: boolean
+  count: number
+  dailyAvailable: boolean
+  timed: { pack: string | null; waiting: number; cap: number; everyHours: number; nextAt: string | null }
+}
+
+/** What a check-in did or would do. */
+export interface CheckinOutcome { streakDays: number; freezeUsed: number; brokenFrom: number | null; freezeEarned: boolean; reward: PackCountT[] }
+
+export interface Streak {
+  freezes: number
+  maxFreezes: number
+  freezeEvery: number
+  checkedInToday: boolean
+  /** It is late, the streak is worth something and today's check-in is missing. */
+  atRisk: boolean
+  nextReward: { atDay: number; inDays: number; reward: PackCountT[] } | null
+  /** What a check-in now would do; null once checked in. */
+  pending: CheckinOutcome | null
+  /** The pack the day's first free pack is from `dailyPackFrom` streak days on. */
+  dailyPack: string | null
+  dailyPackFrom: number
+  warnHour: number
+}
+
 export interface NextMilestone { at: number; reward: { pack: string; count: number }[]; progress?: number; versionsNeeded?: number; cards?: number }
 
 export interface Wallet {
@@ -194,7 +231,11 @@ export interface Wallet {
   /** Today's check-in is still to be claimed, and what it pays. */
   canCheckIn: boolean
   /** The daily free pack: which pack, and whether it can be opened right now. */
-  freePack: { pack: string | null; available: boolean; claimedToday: boolean; needsCheckin: boolean }
+  freePack: FreePack
+  /** v0.10.0: the streak beyond its day count: freezes, what is at stake, what the next check-in does. */
+  streak: Streak
+  /** v0.10.0: version slots one pack of each kind fills on average for this player now. */
+  packVersions: Record<string, number>
   /** v0.9.0: packs in a row without a Holo or Special. For looks only (the face-down glow): it changes no odds. */
   dryStreak: number
   /** v0.9.0: milestones reached and waiting to be claimed, and their packs in all. */

@@ -137,9 +137,9 @@ def test_card_out_fields(db):
     db.commit()
     c = client.get(f"/api/media/{m.id}").json()
     assert c["review_available"] is True  # no tag payout recorded: counts as tagged long ago
-    assert c["review_reward"] == round(cfg.tagging.upgrade_review * cfg.treatments["holo"].multiplier)
+    assert c["review_reward"] == (round(cfg.tagging.upgrade_review * cfg.treatments["holo"].multiplier) or None)
     assert c["tags"] == [{"id": t.id, "name": "x", "parent_id": None}]
-    assert rewards.reward_review(db, u, m.id, "holo") > 0
+    assert rewards.review_card(db, u, m.id, "holo")[0]  # v0.10.0: reviewed, and it pays no coins
     db.commit()
     assert client.get(f"/api/media/{m.id}").json()["review_available"] is False
     assert client.get(f"/api/media/{m.id}").json()["review_reward"] is None

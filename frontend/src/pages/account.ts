@@ -1,11 +1,17 @@
 /**
- * Player page: who is playing, the wallet with its history, the media folder, and the app settings
- * (sound, tours, logs). Reached from the 👤 button in the top bar and from the nav.
+ * Player page: who is playing, the wallet with its history (the server's names for every row, and
+ * a filter by reason), the media folder, the notification switches (all off at first), and the
+ * app settings (sound, tours, logs). Reached from the 👤 button in the top bar and from the nav.
  */
 
 import './account.css'
+import './retention.css'
 import { esc } from '../cards/card.ts'
-import { fetchAccount, fetchTransactions, openLogFolder, reasonLabel, renameAccount, resetAccount, type Account, type Tx } from '../data/accountApi.ts'
+import { fetchAccount, fetchReasons, fetchTransactions, openLogFolder, reasonLabel, renameAccount, resetAccount, type Account, type ReasonRow, type Tx } from '../data/accountApi.ts'
+import { refreshAnnouncements } from '../app/reach.ts'
+import { fetchNotifySettings, NOTIFY_KINDS, putNotifySettings, type NotifyKind, type NotifySettings } from '../data/retentionApi.ts'
+import { getState } from '../data/store.ts'
+import { anyOn, askPermission, currentPermission, NOTIFY_LABELS, notifyStatusText, permissionVerdict } from '../ui/notifySwitches.ts'
 import { restoreOnboarding } from '../data/onboardingApi.ts'
 import { scanSummary } from '../data/scan.ts'
 import { runScan } from '../ui/scanFlow.ts'
@@ -30,10 +36,13 @@ export function shortTime(iso: string): string {
 
 export const signed = (n: number): string => `${n > 0 ? '+' : ''}${n.toLocaleString()}`
 
+/** How many rows of the coin history the page shows. */
+const HISTORY_ROWS = 30
+
 function txRow(t: Tx): string {
   return `<tr>
     <td class="muted">${esc(shortTime(t.created_at))}</td>
-    <td>${esc(reasonLabel(t.reason))}</td>
+    <td>${esc(reasonLabel(t.reason, t.label))}</td>
     <td class="acct-amount ${t.amount < 0 ? 'is-neg' : ''}">${signed(t.amount)}</td>
     <td class="muted acct-balance">${t.balance_after.toLocaleString()}</td>
   </tr>`
@@ -48,6 +57,10 @@ export const accountPage: Page = {
     let account: Account | null = null
     let history: Tx[] = []
     let note = ''
+    let reasons: ReasonRow[] = []
+    let filter = '' // a reason, or '' for every row
+    let notify: NotifySettings | null = null
+    let notifyNote = ''
 
     function render() {
       if (!account) {
@@ -90,14 +103,35 @@ export const accountPage: Page = {
           <p class="muted acct-small">The app looks at this folder only when you ask: here, or when you choose a folder. New photos and videos become cards you can pull from packs.</p>
         </section>
 
-        <section class="panel">
-          <h3>Coin history</h3>
+        <section class="panel" data-tour="coin-history">
+          <div class="acct-history-head">
+            <h3>Coin history</h3>
+            ${reasons.length ? `<label class="acct-filter"><span class="muted">Show</span>
+              <select class="input" data-el="tx-filter" aria-label="Show only one kind of row">
+                <option value="">Everything</option>
+                ${reasons.map((r) => `<option value="${esc(r.reason)}"${r.reason === filter ? ' selected' : ''}>${esc(r.label)} (${r.count.toLocaleString()})</option>`).join('')}
+              </select></label>` : ''}
+          </div>
           ${a.by_reason.length ? `<ul class="acct-reasons">${a.by_reason.map((r) =>
-            `<li><span>${esc(reasonLabel(r.reason))} <span class="muted">×${r.count}</span></span><b class="${r.total < 0 ? 'is-neg' : ''}">${signed(r.total)}</b></li>`).join('')}</ul>` : ''}
+            `<li><span>${esc(reasonLabel(r.reason, r.label))} <span class="muted">×${r.count}</span></span><b class="${r.total < 0 ? 'is-neg' : ''}">${signed(r.total)}</b></li>`).join('')}</ul>` : ''}
           ${history.length ? `<table class="acct-table">
             <thead><tr><th>When</th><th>What</th><th>Coins</th><th>Balance</th></tr></thead>
             <tbody>${history.map(txRow).join('')}</tbody>
-          </table>` : '<p class="muted">Nothing yet. Tag a card or open a pack and it shows up here.</p>'}
+          </table>` : `<p class="muted">${filter ? 'No row of this kind among the latest ones.' : 'Nothing yet. Tag a card or open a pack and it shows up here.'}</p>`}
+          <p class="muted acct-small">The latest ${HISTORY_ROWS} rows${filter ? ' of this kind' : ''}. Coins come from tagging, from new files and from selling; rewards are sealed packs and do not show up here.</p>
+        </section>
+
+        <section class="panel" data-tour="notifications" aria-labelledby="notify-title">
+          <h3 id="notify-title">Notifications</h3>
+          <p class="muted acct-small acct-lead">A system notification can tell you that something waits while the app is open but not in front.
+            Every kind is off until you switch it on here, and you can switch it off again at any time.</p>
+          ${notify ? `<ul class="notify-list">${NOTIFY_KINDS.map((k) => `
+            <li><label class="notify-row">
+              <input type="checkbox" role="switch" class="switch" data-notify="${k}"${notify![k] ? ' checked' : ''}>
+              <span class="notify-text"><b>${esc(NOTIFY_LABELS[k].title)}</b><span class="muted">${esc(NOTIFY_LABELS[k].note)}</span></span>
+            </label></li>`).join('')}</ul>
+            <p class="notify-note" role="status" aria-live="polite">${esc(notifyNote || notifyStatusText(notify, currentPermission()))}</p>`
+            : '<p class="muted">Loading the switches…</p>'}
         </section>
 
         <section class="panel">
@@ -111,6 +145,7 @@ export const accountPage: Page = {
           </div>
           <p class="muted acct-small">Logs are kept for two days in <code>${esc(a.log_folder)}</code>. Version: ${esc(VERSION_LABEL)}.
             Everything stays on this computer: one local player, no sign-in.</p>
+          ${getState().configWarning ? `<p class="acct-warn" role="note">${esc(getState().configWarning!)}</p>` : ''}
         </section>
 
         <section class="panel acct-danger">
@@ -123,10 +158,15 @@ export const accountPage: Page = {
 
     async function load() {
       try {
-        const [a, h] = await Promise.all([fetchAccount(), fetchTransactions(30)])
+        const [a, h] = await Promise.all([fetchAccount(), fetchTransactions(HISTORY_ROWS, filter)])
         if (!alive) return
         account = a
         history = h
+        // Extras: the page works without them (an older server has neither).
+        const [r, n] = await Promise.allSettled([fetchReasons(), fetchNotifySettings()])
+        if (!alive) return
+        if (r.status === 'fulfilled') reasons = r.value.filters
+        if (n.status === 'fulfilled') notify = n.value
       } catch (err) {
         if (!alive) return
         el.innerHTML = `<p class="muted" role="alert">Could not load your player page: ${esc(err instanceof Error ? err.message : 'the server did not answer')}.</p>`
@@ -136,6 +176,42 @@ export const accountPage: Page = {
     }
 
     const say = (text: string) => { note = text; render() }
+
+    /** Redraw and put the keyboard back on the control that was used (a redraw replaces it). */
+    const redrawAt = (selector: string) => { render(); el.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }) }
+
+    el.addEventListener('change', async (e) => {
+      const t = e.target as HTMLElement
+      const pick = t.closest<HTMLSelectElement>('[data-el="tx-filter"]')
+      if (pick) {
+        filter = pick.value
+        try { history = await fetchTransactions(HISTORY_ROWS, filter) } catch { history = [] }
+        if (alive) redrawAt('[data-el="tx-filter"]')
+        return
+      }
+      const sw = t.closest<HTMLInputElement>('[data-notify]')
+      if (!sw || !notify) return
+      const kind = sw.dataset.notify as NotifyKind
+      const at = `[data-notify="${kind}"]`
+      const on = sw.checked
+      notifyNote = ''
+      if (on) {
+        // The first switch that goes on asks the browser; a refusal is said and the switch goes back off.
+        let p = currentPermission()
+        if (p === 'default') { sw.disabled = true; p = await askPermission() }
+        const verdict = permissionVerdict(p)
+        if (!alive) return
+        if (!verdict.ok) { notifyNote = verdict.text; return redrawAt(at) } // `notify` is unchanged: the redraw shows it off
+      }
+      try {
+        notify = await putNotifySettings({ [kind]: on })
+        if (!on && !anyOn(notify)) notifyNote = ''
+        refreshAnnouncements() // what is notified changed now, not at the next poll
+      } catch (err) {
+        notifyNote = err instanceof Error ? `That switch was not saved: ${err.message}` : 'That switch was not saved. Try again.'
+      }
+      if (alive) redrawAt(at)
+    })
 
     el.addEventListener('submit', async (e) => {
       const form = (e.target as HTMLElement).closest('[data-el="name-form"]')

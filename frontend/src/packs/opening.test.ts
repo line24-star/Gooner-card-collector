@@ -149,9 +149,12 @@ describe('odds per pack', () => {
 
 describe('player page text', () => {
   it('names ledger reasons in plain language', () => {
-    expect(reasonLabel('starting_grant')).toBe('Welcome coins')
+    // v0.10.0 (F4): the server names every row; the page uses that name as it is.
+    expect(reasonLabel('starting_grant', 'Welcome coins')).toBe('Welcome coins')
+    expect(reasonLabel('review', 'Review (paid until v0.9.1)')).toBe('Review (paid until v0.9.1)')
+    // Only a row without a name (an older server) is shown as written, spaced.
     expect(reasonLabel('upgrade_attempt')).toBe('Upgrade attempt')
-    expect(reasonLabel('some_new_reason')).toBe('Some new reason')
+    expect(reasonLabel('some_new_reason', '')).toBe('Some new reason')
   })
   it('signs amounts', () => {
     expect(signed(12)).toBe('+12')

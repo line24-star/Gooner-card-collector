@@ -90,8 +90,8 @@ def test_tag_rewards_idempotent_and_diminishing(db):
     db.add_all(tags)
     db.commit()
     paid = [rewards.reward_tag(db, u, m, t.id) for t in tags]
-    assert paid[0] == round(cfg.tagging.first_tag * cfg.tagging.unowned_factor)
-    assert paid[-1] == 0
+    assert paid[0] == cfg.tagging.first_tag
+    assert paid == sorted(paid, reverse=True) and paid[-1] == cfg.tagging.floor  # diminishing, down to the floor
     assert rewards.reward_tag(db, u, m, tags[0].id) == 0  # re-tagging doesn't pay again
 
 
@@ -115,7 +115,7 @@ def test_owned_card_pays_multiplier_and_review_once(db):
         first_pulled_at=tag_tx.created_at + timedelta(seconds=5),
     ))
     db.commit()
-    assert rewards.reward_review(db, u, m.id, "special") > 0
+    assert rewards.review_card(db, u, m.id, "special")[0]  # v0.10.0: reviewed, and it pays no coins
     assert rewards.reward_review(db, u, m.id, "special") == 0
 
 

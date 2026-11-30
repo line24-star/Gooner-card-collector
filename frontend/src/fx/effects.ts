@@ -69,16 +69,20 @@ export function shake(target: HTMLElement = document.body, intensity: 1 | 2 | 3 
   target.addEventListener('animationend', () => target.classList.remove(`fx-shake-${intensity}`), { once: true })
 }
 
-/** Animate a number in an element from its current value to `to`. */
-export function countTo(el: HTMLElement, to: number, ms = 600): void {
+/**
+ * Animate a number in an element from its current value to `to`. `format` turns a value on the
+ * way into text (a percentage with one decimal, say); without it whole numbers are shown.
+ */
+export function countTo(el: HTMLElement, to: number, ms = 600, format?: (n: number) => string): void {
+  const text = (n: number) => (format ? format(n) : (Math.round(n) || 0).toLocaleString())
   const from = Number(el.dataset.value ?? el.textContent?.replace(/\D/g, '') ?? 0) || 0
   el.dataset.value = String(to)
-  if (reduced() || from === to) { el.textContent = to.toLocaleString(); return }
+  if (reduced() || from === to) { el.textContent = text(to); return }
   const start = performance.now()
   const step = (now: number) => {
     const t = Math.min(1, Math.max(0, (now - start) / ms)) // a frame's time can lie just before `start`: never count backwards ("-0")
     const eased = 1 - Math.pow(1 - t, 3)
-    el.textContent = (Math.round(from + (to - from) * eased) || 0).toLocaleString()
+    el.textContent = t < 1 ? text(from + (to - from) * eased) : text(to)
     if (t < 1) requestAnimationFrame(step)
   }
   requestAnimationFrame(step)

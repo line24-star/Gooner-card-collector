@@ -152,8 +152,10 @@ def test_free_pack_needs_todays_check_in_and_is_one_per_day(db):
     u = local_user(db)
     media(db, 20)
     today = date(2026, 11, 12)
-    assert pack_svc.free_pack_status(db, u, today) == {
+    status = pack_svc.free_pack_status(db, u, today)
+    assert {k: status[k] for k in ("pack", "claimed_today", "available", "needs_checkin")} == {
         "pack": cfg.free_pack.pack, "claimed_today": False, "available": False, "needs_checkin": True}
+    assert status["timed"]["waiting"] == 0 and status["count"] == 0  # v0.10.0: the timer starts with nothing waiting
     with pytest.raises(pack_svc.NoFreePack):
         pack_svc.open_free_pack(db, u, today=today)
     rewards.daily_checkin(db, u, today)

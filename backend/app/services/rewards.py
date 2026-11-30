@@ -1,8 +1,8 @@
 """Rewards, server-side and idempotent.
 
 v0.9.0 (decision D1): coins are earned only by scanning (`reward_ingest`) and tagging
-(`reward_tag`, and `reward_review`: looking at a tagged card again after pulling it in a rarer
-treatment is tagging work). Every other reward is sealed packs (`grant_packs`): milestones here,
+(`reward_tag`). v0.10.0 (decision D2): a review (`review_card`) pays no coins any more; it is
+recorded and keeps counting for the goals. Every other reward is sealed packs (`grant_packs`): milestones here,
 goals, collector levels and sets in services/chase.py, the checklist and the tours in
 services/onboarding.py. The daily check-in pays nothing; it unlocks the free daily pack.
 Every reward uses a dedupe key, so repeating an action never pays twice.
@@ -340,7 +340,7 @@ def reward_tag(db: Session, user: User, media: MediaItem, tag_id: int, *, pay: b
     mult = cfg.treatments[best].multiplier if best else 1.0
     from .offers import rush_active  # late: offers imports this module
 
-    amount = eco.tag_reward(cfg, index, mult, owned=best is not None, rush=rush_active(db, user))
+    amount = eco.tag_reward(cfg, index, mult, rush=rush_active(db, user))
     if factor < 1 and amount > 0:
         amount = max(1, int(amount * factor))
     if free is not None:
@@ -430,28 +430,39 @@ def review_eligible_treatment(db: Session, user: User, media_id: int) -> str | N
     return best if pulled is not None and obtained_after_tag(pulled, tagged_at) else None
 
 
-def reward_review(db: Session, user: User, media_id: int, treatment: str) -> int:
-    """Re-organize a tagged card after getting it in a shinier treatment: once per (media, treatment)."""
+def review_card(db: Session, user: User, media_id: int, treatment: str) -> tuple[bool, int]:
+    """Review a tagged card after getting it in a shinier treatment: once per (media, treatment).
+    Returns (this call was the review, the coins it paid).
+
+    v0.10.0 (decision D2): `tagging.upgrade_review` is 0, so a review pays nothing. It is still
+    recorded (a ledger row with amount 0 and the review's key), so it counts for the review goals
+    and cannot be done twice. The coin rule names only scanning and tagging."""
     cfg = get_config()
     if review_eligible_treatment(db, user, media_id) != treatment:
-        return 0
+        return False, 0
+    key = f"review:{media_id}:{treatment}"
     amount = eco.review_reward(cfg, cfg.treatments[treatment].multiplier)
-    tx = credit(db, user, amount, "review", dedupe_key=f"review:{media_id}:{treatment}", ref=f"media:{media_id}")
-    return tx.amount if tx else 0
+    if amount > 0:
+        tx = credit(db, user, amount, "review", dedupe_key=key, ref=f"media:{media_id}")
+    else:
+        tx = mark_claimed(db, user, "review", dedupe_key=key, ref=f"media:{media_id}")
+    return tx is not None, tx.amount if tx else 0
+
+
+def reward_review(db: Session, user: User, media_id: int, treatment: str) -> int:
+    """The coins a review paid (0 since v0.10.0). See `review_card`."""
+    return review_card(db, user, media_id, treatment)[1]
 
 
 def daily_checkin(db: Session, user: User, today: date | None = None) -> bool:
-    """Check in for today: the streak moves on. Pays nothing since v0.9.0 (it unlocks the free
-    daily pack). True when this was today's check-in, False when today was already checked in."""
-    today = today or date.today()
-    last = date.fromisoformat(user.last_active_day) if user.last_active_day else None
-    streak, claimable = eco.next_streak(user.streak_days, last, today)
-    if not claimable:
-        return False
-    user.streak_days = streak
-    user.last_active_day = today.isoformat()
-    db.flush()
-    return True
+    """Check in for today: the streak moves on. Pays no coins since v0.9.0 (it unlocks the free
+    daily pack). True when this was today's check-in, False when today was already checked in.
+
+    v0.10.0: the streak has freezes, breaks by halving and gives packs on some days: see
+    services/retention.check_in, which this calls and whose reply says what happened."""
+    from .retention import check_in  # late: retention imports this module
+
+    return check_in(db, user, today)["checked_in"]
 
 
 def paid_milestones(db: Session, user: User) -> set[float]:

@@ -162,9 +162,43 @@ export function findInPacksText(
 /** A day of the price table: "Nov 14", the price, and "▲ 4%" / "▼ 2%" / "–". */
 export interface DayRow { date: string; price: number; change: string; dir: 'up' | 'down' | 'flat' }
 
-/** The last 30 days for the table, newest first, at a treatment's factor `k`. */
-export function dayRows(days: NonNullable<CardHistory['days']>, k = 1): DayRow[] {
-  return days.slice().reverse().map((d) => {
+/**
+ * Today's price of one version, the same number wherever the card panel shows it: the server's
+ * own price for that treatment. Only without it (a card that is not on the market) the history's
+ * Normal price times the treatment's factor.
+ *
+ * Why this exists (F2): the history carries the Normal price as a whole number and the factor
+ * rounded to four places, so `round(normal × factor)` can be one coin off the server's
+ * `round(exact value × factor)`. The sentence, the chart's header and the table's row for today
+ * all take this one number.
+ */
+export function priceToday(prices: Record<string, number>, treatment: string, history: Pick<CardHistory, 'value' | 'treatment_value'> | null, fallback = 0): number {
+  const own = prices[treatment]
+  if (own !== undefined) return own
+  return Math.round((history?.value ?? fallback) * (history?.treatment_value[treatment] ?? 1))
+}
+
+/**
+ * The factor that turns the history's Normal prices into prices of one version, so that today's
+ * comes out as `today` (the server's price for that version, see `priceToday`). The treatment's
+ * own factor only when the history has no price to scale from.
+ *
+ * With the plain factor a card worth 5.49 as Normal (shown as 5) and 3.4618 times that as Foil
+ * was 19 in the sentence and 17 in the table and the chart. Scaled this way all of them say 19,
+ * and the older days are scaled the same way, so "no change since yesterday" shows two equal prices.
+ */
+export function priceFactor(today: number, treatment: string, history: Pick<CardHistory, 'value' | 'treatment_value'> | null): number {
+  if (history && history.value > 0 && today > 0) return today / history.value
+  return history?.treatment_value[treatment] ?? 1
+}
+
+/**
+ * The last 30 days for the table, newest first, at a treatment's factor `k`. `today`: the price
+ * the panel shows for today (see `priceToday`); the newest row takes it, so the table and the
+ * sentence above it agree to the coin.
+ */
+export function dayRows(days: NonNullable<CardHistory['days']>, k = 1, today?: number): DayRow[] {
+  return days.slice().reverse().map((d, i) => {
     const [y, m, day] = d.date.split('-').map(Number)
     const when = new Date(y, (m || 1) - 1, day || 1)
     const date = Number.isFinite(when.getTime()) ? when.toLocaleDateString([], { month: 'short', day: 'numeric' }) : d.date
@@ -172,7 +206,7 @@ export function dayRows(days: NonNullable<CardHistory['days']>, k = 1): DayRow[]
     const pct = c === null ? 0 : Math.abs(c) * 100
     const shown = pct < 10 ? pct.toFixed(1).replace(/\.0$/, '') : String(Math.round(pct))
     const dir = c === null || pct < 0.05 ? 'flat' : c > 0 ? 'up' : 'down'
-    return { date, price: Math.round(d.price * k), change: dir === 'flat' ? '–' : `${dir === 'up' ? '▲' : '▼'} ${shown}%`, dir }
+    return { date, price: i === 0 && today !== undefined ? today : Math.round(d.price * k), change: dir === 'flat' ? '–' : `${dir === 'up' ? '▲' : '▼'} ${shown}%`, dir }
   })
 }
 
@@ -234,7 +268,7 @@ export function openInspect(id: number, onClose?: () => void, opts: InspectOptio
     return `${title}
       <p class="muted inspect-kind">${kind}${file}</p>
       <p class="inspect-value" data-tour="panel-value">
-        <span class="inspect-worth" title="Market value of ${c.copies > 0 ? 'your best copy' : 'a Normal copy'}">🪙 <b>${c.value.toLocaleString()}</b></span>
+        <span class="inspect-worth" title="Market value of ${c.copies > 0 ? 'your best copy' : 'a Normal copy'}">🪙 <b>${priceToday(c.prices, c.copies > 0 ? c.treatment : 'normal', null, c.value).toLocaleString()}</b></span>
         ${trend ? `<span class="${change > 0 ? 'is-up' : 'is-down'}" data-el="head-change">${trend}</span>` : ''}
         ${c.printTier ? `<span class="pill" title="How many copies of this card exist. The fewer, the scarcer: harder to pull and worth more.">${esc(c.printTier)} · ${c.printRun.toLocaleString()} printed</span>` : ''}
         ${c.minPack ? `<span class="pill pill-wanted" title="This card is too scarce for the cheaper packs">★ Only in ${esc(packsFrom(c.minPack))}</span>` : ''}
@@ -318,11 +352,11 @@ export function openInspect(id: number, onClose?: () => void, opts: InspectOptio
   function rightHTML(c: Card): string {
     const s = getState()
     const t = shownTreatment(c)
-    const k = history?.treatment_value[t] ?? 1
     // The change named here is the one the chart below shows: the same range, from the same numbers.
     const change = rangeChange(c)
     const trend = rangeChangeText(change, range)
-    const price = c.prices[t] ?? Math.round((history?.value ?? c.value) * k)
+    const price = priceToday(c.prices, t, history, c.value)
+    const k = priceFactor(price, t, history) // every number of this column comes from the one price above
     const days = history?.days ?? []
     return `<h3>Price</h3>
       <div class="seg price-seg" role="group" aria-label="Which version's price">
@@ -331,12 +365,12 @@ export function openInspect(id: number, onClose?: () => void, opts: InspectOptio
       </div>
       <p class="price-today">A ${esc(treatmentName(t))} copy is worth <b class="price-now">${coin(price)}</b> today${trend ? ` <span class="${change > 0 ? 'is-up' : 'is-down'}" data-el="price-change">${trend}</span>` : ` <span class="muted" data-el="price-change">· ${rangeChangeText(0, range, true)}</span>`}</p>
       ${history
-        ? priceChartPanelHTML(history, range, t, { width: 460, height: 210 }) // a narrower drawing: its labels stay readable in the column
+        ? priceChartPanelHTML(history, range, t, { width: 460, height: 210, now: price, factor: k }) // a narrower drawing: its labels stay readable in the column
         : `<p class="muted">${historyFailed ? 'The price history could not be loaded.' : 'Loading the price history…'}</p>`}
       <h3 class="price-table-title">The last 30 days</h3>
       ${days.length ? `<div class="price-table-wrap"><table class="price-table">
         <thead><tr><th scope="col">Date</th><th scope="col">Price</th><th scope="col">Change</th></tr></thead>
-        <tbody>${dayRows(days, k).map((r) => `<tr><td>${esc(r.date)}</td><td>${coin(r.price)}</td><td class="is-${r.dir}">${r.change}</td></tr>`).join('')}</tbody>
+        <tbody>${dayRows(days, k, price).map((r) => `<tr><td>${esc(r.date)}</td><td>${coin(r.price)}</td><td class="is-${r.dir}">${r.change}</td></tr>`).join('')}</tbody>
       </table></div>` : `<p class="muted">${history ? 'No daily prices yet. They come with the price updates.' : ''}</p>`}`
   }
 

@@ -2,9 +2,30 @@
 
 /** Prefix for document.title, e.g. "[test] " on a non-main profile. */
 let titlePrefix = ''
+/** How many announcements wait (v0.10.0): shown in front of everything, "(2) Home · …". */
+let titleCount = 0
+let titleBase = 'Media Collection Organizer'
+
+/** "(2) [test] Home · Media Collection Organizer": the count first, so it shows in a narrow tab. */
+export function composeTitle(count: number, prefix: string, base: string): string {
+  return `${count > 0 ? `(${count > 99 ? '99+' : count}) ` : ''}${prefix}${base}`
+}
+
+function applyTitle(): void {
+  document.title = composeTitle(titleCount, titlePrefix, titleBase)
+}
+
 export function setTitlePrefix(p: string): void {
   titlePrefix = p
-  document.title = p + document.title
+  applyTitle()
+}
+
+/** The number of things that wait for the player, in the window or tab title. 0 takes it away. */
+export function setTitleCount(n: number): void {
+  const next = Math.max(0, Math.floor(n) || 0)
+  if (next === titleCount) return
+  titleCount = next
+  applyTitle()
 }
 
 export interface Page {
@@ -44,7 +65,8 @@ export function startRouter(
     host.className = `page page-${id}`
     outlet.replaceChildren(host)
     outlet.dataset.page = id
-    document.title = `${titlePrefix}${page.title} · Media Collection Organizer`
+    titleBase = `${page.title} · Media Collection Organizer`
+    applyTitle()
     cleanup = page.mount(host)
     onChange(page)
     outlet.focus({ preventScroll: true })

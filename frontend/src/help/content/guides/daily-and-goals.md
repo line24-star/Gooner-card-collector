@@ -6,8 +6,8 @@ order: 15
 **Home** starts with what is waiting for you today.
 
 **Where you claim.** Home has a side bar, **To claim**. From the top: your sealed packs with an
-**Open** button, the daily check-in, the free pack, today's goals, your collector level, the
-milestone row and the Getting-started list. A claim changes only the side bar; the rest of the
+**Open** button, the daily check-in, the free packs, today's ladder, today's goals, your collector
+level, the milestone row and the Getting-started list. A claim changes only the side bar; the rest of the
 page stays where it is. In a narrow window the side bar sits below the page. Every reward is a
 sealed pack, never coins.
 
@@ -22,10 +22,13 @@ one), **Buy a pack** (you can afford one), **Fill versions · N cards** (it open
 Missing-versions list), then tagging, selling spare copies and how to earn coins.
 
 **Happening now.** A strip on Home lists what has a clock on it: a collector's offer that waits in
-your messages, the shop's deal, your tag rush, cards that collectors want, and what your collection
-is worth with the time until prices change next. Click an entry to go there. The strip is never
-empty: when nothing else has a clock, it points at your free pack or your check-in, or it counts
-down to the next price update.
+your messages, the shop's deal, your tag rush, cards that collectors want, what your collection
+is worth with the time until prices change next, and the free packs: how many are ready, or the
+next one with its clock. Click an entry to go there. The strip is never empty: when nothing else
+has a clock, it points at your check-in, or it counts down to the next price update.
+
+**Welcome back.** After 3 days or more away, a panel on top of Home says what changed and what
+waits. See [What is "Welcome back"?](#help:welcome-back)
 
 **Missing one version.** A tile on Home lists up to 10 of your cards that lack exactly one of Foil,
 Holo and Special, the most valuable first, each with the treatment that is missing. Click a card to
@@ -37,16 +40,26 @@ ones. An offer from a collector slides in as a small message and waits there unt
 turn it down. The shop's deal, wanted cards, a tag rush that is ready and news about your own cards
 are there too.
 
-**Daily check-in.** Check in once a day. It pays no coins: it keeps your streak (which starts
-over if you miss a day) and unlocks the free pack.
+**Daily check-in.** Check in once a day. It pays no coins: it keeps your streak and unlocks the
+day's free pack. The tile says what today's check-in does before you click. Every 7th day of the
+streak pays a Deluxe pack and earns a freeze; a freeze covers one missed day, and without one the
+streak is halved. The flame in the top bar shows your streak all the time.
+See [The streak and its freezes](#help:streak-and-freezes).
 
-**Free pack.** After today's check-in you can claim a free Standard pack, once a day. It goes
-into **Your packs**, sealed, and you open it when you want. It costs no coins and does not raise
-pack prices. You can also claim it on **Packs**. When it is ready and you have no sealed pack, the
-**Packs** button in the bottom bar is marked **free**.
+**Free packs.** After today's check-in you can claim the day's free pack: a Standard pack, a
+Deluxe pack from day 7 of your streak on. One more Standard pack arrives with every price update,
+every 6 hours, without a check-in; at most 2 wait. Each click on **Claim** takes one. A free pack
+goes into **Your packs**, sealed, and you open it when you want. It costs no coins and does not
+raise pack prices. You can also claim on **Packs**. When one is ready and you have no sealed pack,
+the **Packs** button in the bottom bar is marked **free**.
+See [When do I get a free pack?](#help:timed-free-pack)
+
+**Today's ladder.** Two tracks, new every day: packs opened (3, 6, 10, 15) and paid tags added
+(5, 15, 40). Each step pays a sealed pack; claim it in the side bar or on **Packs**.
+See [Today's ladder](#help:daily-ladder).
 
 **Today's goals.** Once you have bought 5 packs (the free pack does not count), Home shows three
-small goals every day, in the side bar under the check-in and the free pack. **Stats** shows them too. Each goal has a bar and
+small goals every day, in the side bar under the ladder. **Stats** shows them too. Each goal has a bar and
 a reward; when the bar is full, press **Claim**. New goals come at midnight, your local time. A goal
 you did not reach or did not claim is gone then. The three are picked from this list:
 
@@ -93,7 +106,7 @@ claimed. There are 15 steps: 1%, 2%, 5%, then every 5% up to 50%, then 60%, 75% 
 sealed packs, from 1 Standard pack at the start to 5 Premium packs at 100%. Nothing is paid while
 a pack is opened: a message says "Milestone 5% reached: 1 Standard pack to claim", and you press
 **Claim** on the milestone row under your collector level, in Home's side bar or on **Stats**.
-While none waits, that row names the next one ("Next milestone 10%"). Home and **Stats** show how far the next one is.
+While none waits, that row names the next one and its exact distance ("Next milestone 14 versions to 12%"). Home and **Stats** say the same distance in versions.
 Completeness counts the Foil, Holo and Special versions you hold, three for every card, so packs
 and merging raise it. Tags and Normal copies don't. Each step pays once: a step you reached stays yours to claim when your completeness falls, and
 passing it again does not pay again. A step is counted against the largest library you ever had:
@@ -119,6 +132,7 @@ ones closest to a reward first.
 **The same odds for every pack.** What you opened before does not change a pack's odds. See [Packs and rarities](#help:packs-and-rarities).
 
 **Stats** also keeps your latest packs and your near misses (rolls that landed just short of the
-next treatment).
+next treatment), and **Your play**: your own record of the days you played.
+See [What is "Your play" on Stats?](#help:play-record)
 
 See also [What is there to do when every card is pulled and tagged?](#help:everything-done)

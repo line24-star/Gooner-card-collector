@@ -96,11 +96,15 @@ export function priceChartHTML(points: PricePoint[], opts: ChartOptions = {}): s
 }
 
 /** The chart for one card with its header and the Day / Week / Month buttons. The caller handles the clicks (`[data-range]`). */
-export function priceChartPanelHTML(history: CardHistory, range: Range, treatment: string, chart: ChartOptions = {}): string {
-  const k = history.treatment_value[treatment] ?? 1
+export function priceChartPanelHTML(history: CardHistory, range: Range, treatment: string, chart: ChartOptions & { now?: number; factor?: number } = {}): string {
+  // `now` and `factor`: the price the caller shows elsewhere for this version (the server's own
+  // number) and the factor that leads to it from the history's Normal price. The history has the
+  // Normal price as a whole number and the treatment's factor rounded, so their product can be
+  // coins off the server's price (F2); with these two the header and the line agree with it.
+  const k = chart.factor ?? history.treatment_value[treatment] ?? 1
   const points = sliceRange(history.points, range, history.tick_hours)
   const s = chartStats(points)
-  const now = Math.round(history.value * k)
+  const now = chart.now ?? Math.round(history.value * k)
   // The server's number for this range when it sends one; it is the change between the chart's first and last point.
   const change = history.changes?.[range] ?? s.change
   const up = change >= 0

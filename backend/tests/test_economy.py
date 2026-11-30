@@ -20,9 +20,7 @@ def test_shipped_config_is_valid_and_matches_design_ranges():
     extra = c.tagging.extra_tags
     assert extra == sorted(extra, reverse=True) and c.tagging.floor <= extra[-1] and extra[0] < c.tagging.first_tag
     assert 80 <= std.base_cost / std.size * 5 <= 180  # §3 said 120–180 per 5 cards; v0.3.0 (test round 2): cheaper, 100
-    assert 0.35 <= c.selling.base_rate <= 0.45  # §4
     assert 0.15 <= c.duplicates.early_chance <= 0.25  # §5
-    assert c.duplicates.convert_rate < c.selling.base_rate  # duplicate coins < selling (§5)
 
 
 def test_ingest_initial_scan_and_daily_cap():
@@ -58,18 +56,19 @@ def test_tag_rewards_diminish_and_stop():
     assert eco.tag_reward(cfg, 0, 1.0, rush=True) == round(t.first_tag * t.rush_multiplier)
 
 
-def test_tag_reward_multiplier_and_unowned_factor():
+def test_tag_reward_multiplier():
     assert eco.tag_reward(cfg, 0, 1.5) == round(cfg.tagging.first_tag * 1.5)
-    expected = round(cfg.tagging.first_tag * cfg.tagging.unowned_factor)
-    assert eco.tag_reward(cfg, 0, 1.0, owned=False) == expected
 
 
 def test_streak():
+    from app.game import retention as rt
+
     d = date(2026, 11, 10)
-    assert eco.next_streak(0, None, d) == (1, True)
-    assert eco.next_streak(3, date(2026, 11, 9), d) == (4, True)
-    assert eco.next_streak(3, d, d) == (3, False)  # already claimed today
-    assert eco.next_streak(9, date(2026, 11, 1), d) == (1, True)  # missed a day: reset
+    assert rt.streak_step(cfg, 0, 0, None, d).days == 1
+    assert rt.streak_step(cfg, 3, 0, date(2026, 11, 9), d).days == 4
+    assert rt.streak_step(cfg, 3, 0, d, d).checked_in is False  # already checked in today
+    # v0.10.0: a missed day without a freeze halves the streak, it no longer resets it (tests/test_v0100.py)
+    assert rt.streak_step(cfg, 9, 0, date(2026, 11, 1), d).days == int(9 * cfg.streak.break_keeps) + 1
     assert not hasattr(eco, "streak_bonus")  # v0.9.0: the check-in pays no coins (it unlocks the free pack)
 
 
@@ -97,17 +96,9 @@ def test_completeness_inflation_mode():
     assert eco.inflation_multiplier(c, 0, 0.2) == pytest.approx((1 + c.inflation.per_10pct_completeness) ** 2)
 
 
-def test_selling_decays_with_inflation_and_copies():
-    assert eco.sell_rate(cfg, 1.0) == cfg.selling.base_rate
-    assert eco.sell_rate(cfg, 3.0) == cfg.selling.floor
-    assert eco.card_value(cfg, "foil", 3) < eco.card_value(cfg, "foil", 1)
-    assert 40 <= eco.sell_price(cfg, "foil", 1, 1.0) <= 60  # §8: foil sells for ~40–60
-
-
-def test_duplicate_curve_and_conversion():
+def test_duplicate_curve():
     assert eco.duplicate_chance(cfg, 0) == cfg.duplicates.early_chance
     assert eco.duplicate_chance(cfg, 1) == cfg.duplicates.late_chance
-    assert eco.duplicate_coins(cfg, "foil") < eco.sell_price(cfg, "foil", 1, 1.0)
     assert eco.next_tier(cfg, "normal") == "foil"
     assert eco.next_tier(cfg, "special") is None
 

@@ -5,8 +5,8 @@
  */
 
 import { FALLBACK_TREATMENTS, PACK_TYPES } from './mock.ts'
-import type { Card, PackType, PulledCard, SlotsChange, TreatmentInfo, Wallet } from './types.ts'
-import { buyPacksApi, claimFreePackApi, fetchAllCards, fetchWallet, mediaTotal, openPackFull, type ApiWallet, type BuyResult } from './api.ts'
+import type { Card, CheckinOutcome, FreePack, PackType, PulledCard, SlotsChange, Streak, TreatmentInfo, Wallet } from './types.ts'
+import { buyPacksApi, claimFreePackApi, fetchAllCards, fetchWallet, mediaTotal, openPackFull, type ApiCheckinOutcome, type ApiFreePack, type ApiStreak, type ApiWallet, type BuyResult } from './api.ts'
 
 export interface AppState {
   cards: Card[]
@@ -21,6 +21,12 @@ export interface AppState {
   tagging: { bulkMultiplier: number; cooldownSeconds: number }
   /** Welcome coins a new player starts with (from the server config; null until it loads). */
   startingCoins: number | null
+  /** v0.10.0: how often the page says it is open, and after how many days away a welcome back is due. */
+  play: { heartbeatSeconds: number; awayDays: number }
+  /** v0.10.0: the pack the day's free pack becomes at a long streak (the wallet only names today's), or null. */
+  streakPack: string | null
+  /** v0.10.0: the player's own economy.toml could not be read (the one-file app): the sentence to show, or null. */
+  configWarning: string | null
   /** The market's rules from the server config: only cards worth `wantedMinValue` or more are traded. */
   market: { listingsPerTreatment: number; sellRate: number; buyMarkup: number; wantedBonus: number; wantedMinValue: number }
 }
@@ -38,7 +44,9 @@ const state: AppState = {
     market: { tick: 0, index: 1, mood: 'flat', change: 0, nextTickAt: null, tickHours: 6 },
     rush: { active: false, endsAt: null, available: false, multiplier: 1, minutes: 0, availableAt: null },
     canCheckIn: false,
-    freePack: { pack: null, available: false, claimedToday: false, needsCheckin: false },
+    freePack: { pack: null, available: false, claimedToday: false, needsCheckin: false, count: 0, dailyAvailable: false, timed: { pack: null, waiting: 0, cap: 2, everyHours: 6, nextAt: null } },
+    streak: { freezes: 0, maxFreezes: 2, freezeEvery: 7, checkedInToday: false, atRisk: false, nextReward: null, pending: null, dailyPack: null, dailyPackFrom: 7, warnHour: 18 },
+    packVersions: {},
     dryStreak: 0, milestonesClaimable: [], milestonesClaimablePacks: [],
   },
   mode: 'empty',
@@ -46,6 +54,9 @@ const state: AppState = {
   limits: { bulk_max_items: 200 },
   tagging: { bulkMultiplier: 0.25, cooldownSeconds: 4 },
   startingCoins: null,
+  play: { heartbeatSeconds: 30, awayDays: 3 },
+  streakPack: null,
+  configWarning: null,
   market: { listingsPerTreatment: 10, sellRate: 0.85, buyMarkup: 1.15, wantedBonus: 1.3, wantedMinValue: 20 },
 }
 const listeners = new Set<Listener>()
@@ -86,6 +97,9 @@ interface ServerEconomyConfig {
   limits?: AppState['limits']
   tagging?: { bulk_multiplier?: number; cooldown_seconds?: number }
   starting_coins?: number
+  play?: { heartbeat_seconds?: number; away_days?: number }
+  streak?: { daily_pack?: string | null }
+  config_warning?: string | null
   market?: { listings_per_treatment?: number; sell_rate?: number; buy_markup?: number; wanted_bonus?: number; wanted_min_value?: number }
   packs: { id: string; name: string; blurb: string; size: number; base_cost: number; hue: number; odds?: Record<string, number> }[]
 }
@@ -109,6 +123,9 @@ export async function loadConfig(): Promise<void> {
       }
     }
     if (typeof cfg.starting_coins === 'number') state.startingCoins = cfg.starting_coins
+    if (cfg.play) state.play = { heartbeatSeconds: cfg.play.heartbeat_seconds ?? 30, awayDays: cfg.play.away_days ?? 3 }
+    state.configWarning = cfg.config_warning ?? null
+    state.streakPack = cfg.streak?.daily_pack ?? null
     if (cfg.market) {
       const m = cfg.market
       state.market = {
@@ -311,15 +328,53 @@ function walletFromApi(w: ApiWallet): Wallet {
     cardsTagged: w.cards_tagged ?? 0,
     copies: w.copies ?? {},
     canCheckIn: w.can_check_in ?? false,
-    freePack: {
-      pack: w.free_pack?.pack ?? null,
-      available: w.free_pack?.available ?? false,
-      claimedToday: w.free_pack?.claimed_today ?? false,
-      needsCheckin: w.free_pack?.needs_checkin ?? false,
-    },
+    freePack: freePackFromApi(w.free_pack),
+    streak: streakFromApi(w),
+    packVersions: w.pack_versions ?? {},
     dryStreak: w.dry_streak ?? 0,
     milestonesClaimable: w.milestones_claimable ?? [],
     milestonesClaimablePacks: w.milestones_claimable_packs ?? [],
+  }
+}
+
+/** The free packs as the wallet, a claim and a check-in send them. */
+export function freePackFromApi(f: ApiFreePack | undefined | null): FreePack {
+  const count = f?.count ?? (f?.available ? 1 : 0)
+  return {
+    pack: f?.pack ?? null,
+    available: f?.available ?? count > 0,
+    claimedToday: f?.claimed_today ?? false,
+    needsCheckin: f?.needs_checkin ?? false,
+    count,
+    dailyAvailable: f?.daily_available ?? false,
+    timed: {
+      pack: f?.timed?.pack ?? null, waiting: f?.timed?.waiting ?? 0, cap: f?.timed?.cap ?? 2,
+      everyHours: f?.timed?.every_hours ?? 6, nextAt: f?.timed?.next_at ?? null,
+    },
+  }
+}
+
+export function outcomeFromApi(o: ApiCheckinOutcome | null | undefined): CheckinOutcome | null {
+  return o ? {
+    streakDays: o.streak_days, freezeUsed: o.freeze_used ?? 0, brokenFrom: o.streak_broken_from ?? null,
+    freezeEarned: Boolean(o.freeze_earned), reward: o.reward ?? [],
+  } : null
+}
+
+/** The streak fields, the same in the wallet, the chase and the check-in's answer. */
+export function streakFromApi(w: ApiStreak): Streak {
+  return {
+    freezes: w.freezes ?? 0,
+    maxFreezes: w.max_freezes ?? 2,
+    freezeEvery: w.freeze_every ?? 7,
+    checkedInToday: w.checked_in_today ?? false,
+    atRisk: w.streak_at_risk ?? false,
+    nextReward: w.next_streak_reward
+      ? { atDay: w.next_streak_reward.at_day, inDays: w.next_streak_reward.in_days, reward: w.next_streak_reward.reward ?? [] } : null,
+    pending: outcomeFromApi(w.streak_pending),
+    dailyPack: w.daily_pack ?? null,
+    dailyPackFrom: w.daily_pack_from ?? 7,
+    warnHour: w.warn_hour ?? 18,
   }
 }
 
@@ -455,13 +510,17 @@ export async function buyPacks(packId: string, count: number, deal = false, idem
   }
 }
 
-/** Put today's free pack, sealed, into the inventory. Throws ApiError 409 when there is none to claim. */
-export async function claimFreePack(): Promise<string> {
+/**
+ * Put one free pack, sealed, into the inventory: today's first, then a timed one. One pack per
+ * call. Throws ApiError 409 when there is none to claim.
+ */
+export async function claimFreePack(): Promise<{ packId: string; kind: 'daily' | 'timed' }> {
   const r = await claimFreePackApi()
   state.wallet.inventory = r.inventory
+  if (r.free_pack) state.wallet.freePack = freePackFromApi(r.free_pack)
   emit()
   await refreshWallet().catch(() => {})
-  return r.pack_id
+  return { packId: r.pack_id, kind: r.kind ?? 'daily' }
 }
 
 /**

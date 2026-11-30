@@ -196,3 +196,21 @@ describe('v0.7.1: what a message says', () => {
     expect(rushUseful([makeTestCard({ copies: 0, nextTagReward: 10 })])).toBe(false) // not pulled: it can't be tagged
   })
 })
+
+describe("v0.10.0: the streak's warning is a message", () => {
+  const streak = (freezes: number, atRisk = true) => ({ atRisk, freezes, maxFreezes: 2, freezeEvery: 7, checkedInToday: false, nextReward: null, pending: null, dailyPack: null, dailyPackFrom: 7, warnHour: 18 })
+  it('says the day, the deadline and what a missed day costs', () => {
+    const [m] = buildMessages(state({ streakDays: 11, streak: streak(0) }), EARLY)
+    expect(m.kind).toBe('streak')
+    expect(m.title).toBe('Day 11 of your streak is at risk')
+    expect(m.body).toBe("Today's check-in is missing: check in before midnight. You hold no freeze, so a missed day halves the streak.")
+    expect(m.href).toBe('#/home')
+    expect(buildMessages(state({ streakDays: 11, streak: streak(2) }), EARLY)[0].body).toContain('Otherwise it costs one of your 2 freezes.')
+    expect(buildMessages(state({ streakDays: 11, streak: streak(1) }), EARLY)[0].body).toContain('Otherwise it costs your freeze.')
+  })
+  it('is urgent, and gone once the streak is safe', () => {
+    const list = buildMessages(state({ streakDays: 11, streak: streak(1) }), EARLY)
+    expect(attention(list, new Set(), EARLY)).toMatchObject({ level: 'urgent', label: 'Streak', count: 1 })
+    expect(buildMessages(state({ streakDays: 11, streak: streak(1, false) }), EARLY)).toEqual([])
+  })
+})

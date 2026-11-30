@@ -43,6 +43,9 @@ class User(Base):
     packs_opened: Mapped[int] = mapped_column(Integer, default=0)
     streak_days: Mapped[int] = mapped_column(Integer, default=0)
     last_active_day: Mapped[str | None] = mapped_column(String(10))  # ISO date of last check-in
+    # v0.10.0: streak freezes held. One is earned every `streak.freeze_every` days and used by
+    # itself for a missed day (game/retention.streak_step).
+    streak_freezes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -122,8 +125,9 @@ class Pack(Base):
     # v0.3.0: a pack is bought (or claimed) sealed and opened later. Sealed = pack_type set and
     # opened_at empty. Rows from before v0.3.0 have no pack_type and are all opened.
     pack_type: Mapped[str | None] = mapped_column(String(32))
-    # "bought" | "free" (the daily free pack) | v0.9.0, a reward: "milestone", "goal", "daily_goal",
-    # "mastery", "set", "onboarding", "tour". Everything but "bought" cost nothing.
+    # "bought" | "free" (the daily free pack, v0.10.0: and the timed one) | v0.9.0, a reward:
+    # "milestone", "goal", "daily_goal", "mastery", "set", "onboarding", "tour"; v0.10.0: "streak",
+    # "ladder". Everything but "bought" cost nothing.
     source: Mapped[str] = mapped_column(String(16), default="bought")
     cost: Mapped[int] = mapped_column(Integer, default=0)
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -217,6 +221,31 @@ class TagSlot(Base):
     tag_id: Mapped[int | None] = mapped_column(Integer)
     amount: Mapped[int] = mapped_column(Integer, default=0)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PlayDay(Base):
+    """The play log (v0.10.0): one row per local day the player was here. Written by the server
+    from the requests it gets anyway (a pack opened, a tag added, the check-in) and from the open
+    page's heartbeat. It stays in the player's own database; nothing is sent anywhere.
+
+    day: the player's local calendar day (ISO). sessions: visits (a visit ends after
+    `play.session_gap_minutes` without the page in front). seconds: time with the page in front.
+    packs_*: packs opened, by where they came from. tags_added: tags put on cards (paid or not)."""
+
+    __tablename__ = "play_days"
+    __table_args__ = (UniqueConstraint("user_id", "day"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    sessions: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    packs_bought: Mapped[int] = mapped_column(Integer, default=0)
+    packs_free: Mapped[int] = mapped_column(Integer, default=0)
+    packs_reward: Mapped[int] = mapped_column(Integer, default=0)
+    tags_added: Mapped[int] = mapped_column(Integer, default=0)
+    checked_in: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CollectionEntry(Base):

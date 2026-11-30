@@ -10,7 +10,7 @@ export interface Account {
   streak_days: number
   earned: number
   spent: number
-  by_reason: { reason: string; total: number; count: number }[]
+  by_reason: { reason: string; total: number; count: number; label?: string }[]
   cards_total: number
   cards_owned: number
   media_folder: string
@@ -21,6 +21,8 @@ export interface Tx {
   id: number
   amount: number
   reason: string
+  /** The server's plain-language name for the reason (v0.10.0). */
+  label?: string
   ref: string
   balance_after: number
   created_at: string
@@ -48,34 +50,18 @@ export const openLogFolder = () => call<void>('/api/account/logs/open', { method
 export const resetAccount = () =>
   call<Account>('/api/account/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'RESET' }) })
 
-export const fetchTransactions = (limit = 30) => call<Tx[]>(`/api/economy/transactions?limit=${limit}`)
+export const fetchTransactions = (limit = 30, reason = '') =>
+  call<Tx[]>(`/api/economy/transactions?limit=${limit}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`)
 
-const REASONS: Record<string, string> = {
-  starting_grant: 'Welcome coins',
-  ingest: 'New photo or video',
-  tag: 'Tagging',
-  review: 'Reviewing a rarer copy',
-  milestone: 'Collection milestone',
-  category: 'Category reward',
-  streak: 'Daily check-in',
-  pack: 'Pack bought',
-  duplicate: 'Duplicate from a pack',
-  sell: 'Card sold on the market',
-  upgrade_attempt: 'Upgrade attempt',
-  onboarding: 'Getting-started step',
-  tour: 'Tour reward',
-  tag_refund: 'Tag removed',
-  tag_removed: 'Tag (removed later)',
-  goal: 'Weekly goal',
-  set: 'Set reward',
-  market_buy: 'Card bought on the market',
-  daily_goal: 'Daily goal',
-  mastery: 'Collector level reached',
-  offer: 'Sold to a collector',
-  free_pack: 'Daily free pack',
-}
+/** One reason of the coin history with the server's own name for it, how often it occurs and its sum. */
+export interface ReasonRow { reason: string; label: string; count: number; total: number; active: boolean }
+/** `filters`: the reasons to offer as a filter; `old`: reasons that can no longer appear. */
+export const fetchReasons = () => call<{ filters: ReasonRow[]; old: ReasonRow[] }>('/api/economy/transactions/reasons')
 
-/** Plain-language name for a ledger reason (unknown reasons are shown as written, spaced). */
-export function reasonLabel(reason: string): string {
-  return REASONS[reason] ?? reason.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
+/**
+ * The name of a ledger reason. The server sends it (`label`, v0.10.0) and it is used as it is;
+ * only a row without one (an older server) is shown as written, spaced.
+ */
+export function reasonLabel(reason: string, label?: string | null): string {
+  return label || reason.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 }

@@ -30,7 +30,10 @@ daily_cap = 200                 # max ingest coins per day: two Standard packs f
 # pack (100 coins) holds about 4 new cards early on and 3.4 with half the library pulled, so the
 # first tag pays 30: one tag a card brings 130 coins a pack at the start, 118 at half the library,
 # 102 at 90%. Before: 10 (45 coins a pack: a one-tag player was out of coins after 29 packs).
-first_tag = 30
+# v0.10.0 audit: 32. A review pays nothing any more (decision D2), which took 3 to 7 coins per 100
+# off what the cards of a pack bring. Two coins more on the first tag make up for it: one tag a
+# card brings 133 coins per 100 at the start and 98 at 90% of 2,000 cards (v0.9.0: 127 and 98).
+first_tag = 32
 extra_tags = [10, 5, 2]         # 2nd, 3rd, 4th tag on the same card (diminishing). v0.9.0 audit: was [5, 3, 2];
                                 # two tags a card pay a third more than one, three tags half more
 floor = 1                       # v0.4.0: every further tag still pays 1 coin (not multiplied)…
@@ -49,9 +52,8 @@ cooldown_seconds = 4
 # rate, at least 1 coin for every tag that pays at all. At the full rate 200 cards x one tag were
 # 6,000 coins in one call (60 Standard packs); at a quarter they are 1,400 (first tag 30 -> 7).
 bulk_multiplier = 0.25
-unowned_factor = 0.25           # unused since v0.3.0: only pulled cards can be tagged. (Was: tagging un-pulled media pays this share.)
-                                # Makes the loop: open packs → organize THOSE cards for more.
-upgrade_review = 25             # review a card pulled in a new treatment (× its multiplier). 25 keeps late RTP on target
+upgrade_review = 0              # v0.10.0 (decision D2): a review pays no coins. It still counts for the goals,
+                                # which pay packs. Was 25 (× the treatment's multiplier).
 
 # v0.9.0 (decision D1): coins come only from scanning and tagging (above), and from trades on the
 # market. Every other reward below is sealed packs: `reward = { pack = "standard", count = 1 }` puts
@@ -116,14 +118,14 @@ reward = { pack = "premium", count = 5 }
 # at about 1 in 54; a foil rare in Magic is about 1 pack in 12. With these weights a 5-card
 # Standard pack holds a Foil in about 1 pack of 3, a Holo in 1 of 13 and a Special in 1 of 54
 # (per card: 7.7%, 1.6%, 0.37%). Before: 70%, 30% and 7% of packs.
-# value: base card value (drives selling and duplicate conversion).
+# What a copy is worth is the market's business ([market], [market.treatment_value]). The fixed
+# `value` per treatment left with v0.10.0: nothing read it.
 [treatments.normal]
 completeness_weight = 1.0
 name = "Normal"
 tier = 0
 multiplier = 1.0
 weight = 9034
-value = 30
 
 [treatments.foil]
 completeness_weight = 1.5
@@ -131,7 +133,6 @@ name = "Foil"
 tier = 1
 multiplier = 1.5
 weight = 770
-value = 125
 
 [treatments.holo]
 completeness_weight = 2.0
@@ -139,7 +140,6 @@ name = "Holo"
 tier = 2
 multiplier = 2.5
 weight = 159
-value = 300
 
 [treatments.special]
 completeness_weight = 3.0
@@ -147,7 +147,6 @@ name = "Special"
 tier = 3
 multiplier = 3.5
 weight = 37
-value = 800
 
 # ---------------------------------------------------------------- completeness (§6.3)
 # v0.7.0 (docs/specs/maximal-collection-completeness-spec.md): completeness counts versions held.
@@ -219,26 +218,73 @@ rarest_last = 0.6
 # ---------------------------------------------------------------- daily free pack (v0.2.0)
 # One free pack per local day, once the daily check-in is done. It costs no coins and does not
 # raise pack prices.
+# v0.10.0: and one more with every market price update (every [market] tick_hours = 6 hours), of
+# which at most `timer_cap` wait. The timer follows the clock, not the page: a restart gives nothing,
+# and a week away gives the cap. From day 7 of the streak the daily one is a Deluxe ([streak]).
 [free_pack]
 pack = "standard"
 min_streak = 1
+timed_pack = "standard"
+timer_cap = 2
 
-# ---------------------------------------------------------------- selling & value (§4)
-[selling]
-base_rate = 0.40                # share of card value returned (doc: 35–45%)
-decay_per_inflation_pct = 0.005 # rate drops 0.5 points per 1% of pack inflation
-floor = 0.20
-copy_value_decay = 0.25         # each extra owned copy lowers card value
+# ---------------------------------------------------------------- the streak (v0.10.0)
+# The check-in streak grows without a cap. Rewards are sealed packs, given with the check-in of the
+# day that reaches a multiple of `every`. A freeze is earned every `freeze_every` days (at most
+# `max_freezes` held) and is used by itself for one missed day. A break that no freeze covers leaves
+# `break_keeps` of the streak (rounded down), and the day of the return counts as one more.
+# From `warn_hour` (local time) a check-in still missing is announced when the streak is at least
+# `warn_min_streak` days.
+[streak]
+daily_pack = "deluxe"           # from day 7 on the day's first free pack is a Deluxe
+daily_pack_from = 7
+freeze_every = 7
+max_freezes = 2
+break_keeps = 0.5
+warn_hour = 18
+warn_min_streak = 2
+rewards = [{ every = 7, pack = "deluxe" }, { every = 30, pack = "premium" }]
+
+# ---------------------------------------------------------------- the pack ladder of the day (v0.10.0)
+# Steps for packs opened today and for paid tags added today (the player's local day). Each step
+# pays sealed packs once a day, claimed by the player. Decision D3: packs only, never other odds.
+# Bought, free and reward packs count as opened; packs that came from the ladder itself do not, so
+# the ladder can never pay for its own next step.
+# v0.10.0 audit: the tag steps decide how much gets tagged once free and reward packs keep the coins
+# coming (a simulated regular player tags what the ladder asks for and little more). So the tag
+# side pays as much as the pack side, its first step is small (two or three cards: nearer than the
+# next pack step for a ten-minute player), and its last step is where a regular player's tagging
+# stood in v0.9.0 (about 40 paid tags a day).
+[ladder]
+steps = [
+  { id = "packs-3", kind = "packs", target = 3, reward = { pack = "standard", count = 1 } },
+  { id = "packs-6", kind = "packs", target = 6, reward = { pack = "standard", count = 1 } },
+  { id = "packs-10", kind = "packs", target = 10, reward = { pack = "standard", count = 1 } },
+  { id = "packs-15", kind = "packs", target = 15, reward = { pack = "deluxe", count = 1 } },
+  { id = "tags-5", kind = "tags", target = 5, reward = { pack = "standard", count = 1 } },
+  { id = "tags-15", kind = "tags", target = 15, reward = { pack = "standard", count = 1 } },
+  { id = "tags-40", kind = "tags", target = 40, reward = { pack = "deluxe", count = 1 } },
+]
+
+# ---------------------------------------------------------------- the play log (v0.10.0)
+# The open page reports every `heartbeat_seconds`. A visit ends after `session_gap_minutes` without
+# the page in front. A return after `away_days` days gets the welcome-back summary once.
+[play]
+heartbeat_seconds = 30
+session_gap_minutes = 5
+away_days = 3
+top_cards = 5
+
+# Selling: see [market] (sell_rate, buy_markup, wanted_bonus). The [selling] table of the first
+# versions left with v0.10.0: the market replaced it in v0.4.0 and nothing read it.
 
 # ---------------------------------------------------------------- duplicates (§5)
 [duplicates]
 early_chance = 0.20             # slot rolls an owned card when you own little (doc: 15–25%)
 late_chance = 0.45              # …rising toward this as you own everything (flattened 2026-11-10b)
 curve = 1.0                     # 1 = linear in owned share; >1 = rises later
-convert_rate = 0.25             # duplicate → coins = value × this (below the sell rate)
-upgrade_chance = 0.0            # unused while keep_copies is on
-keep_copies = true              # v0.4.0 (test round 3): a duplicate is kept as an extra copy. No coins, no automatic
-                                # upgrade: the player sells copies on the market or fuses three into the next treatment
+# A duplicate is kept as an extra copy (v0.4.0, test round 3). No coins, no automatic upgrade: the
+# player sells copies on the market or fuses them. `keep_copies`, `convert_rate` and
+# `upgrade_chance` left with v0.10.0 (the automatic payout they steered is gone since v0.9.0).
 
 # ---------------------------------------------------------------- fusing (v0.4.0)
 # Give up `copies` copies of one card at one treatment for one copy of it a treatment higher.

@@ -29,7 +29,6 @@ def test_pack_size_unique_and_sorted():
 
 def test_duplicates_are_kept_as_copies_and_pay_nothing():
     """v0.4.0: a duplicate is another copy. No coins and no automatic upgrade."""
-    assert cfg.duplicates.keep_copies
     every = dict.fromkeys(cfg.treatments, 1)  # a copy of every treatment: whatever is rolled is a duplicate
     pool = [PoolItem(i, tagged=True, owned=dict(every)) for i in range(20)]
     pulls = roll_pack(cfg, STD, pool, 0.5, random.Random(2))

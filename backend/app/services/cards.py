@@ -151,7 +151,8 @@ def card_out_many(db: Session, user: User, items: Sequence[MediaItem]) -> list[d
             "height": m.height,
             "added_at": m.ingested_at.isoformat() if m.ingested_at else None,
             "review_available": review_t is not None,
-            "review_reward": eco.review_reward(cfg, cfg.treatments[review_t].multiplier) if review_t else None,
+            # v0.10.0 (D2): a review pays no coins, so there is no bonus to name: null (the page says "Review")
+            "review_reward": (eco.review_reward(cfg, cfg.treatments[review_t].multiplier) or None) if review_t else None,
             "upgrade_cost": eco.upgrade_cost(cfg, best, need) if best else None,
             # what one more tag on this card pays right now (0 = this card's tags are paid out)
             "next_tag_reward": _next_tag_reward(cfg, tag_slots.get(m.id, (0, None)), best, rush),
@@ -183,7 +184,7 @@ def card_out_many(db: Session, user: User, items: Sequence[MediaItem]) -> list[d
 
 def _next_tag_reward(cfg, slot: tuple[int, int | None], best: str | None, rush: bool) -> int:
     index, cap = slot
-    pays = eco.tag_reward(cfg, index, cfg.treatments[best].multiplier if best else 1.0, owned=best is not None, rush=rush)
+    pays = eco.tag_reward(cfg, index, cfg.treatments[best].multiplier if best else 1.0, rush=rush)
     return pays if cap is None else min(pays, cap)
 
 

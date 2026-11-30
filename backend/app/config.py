@@ -6,25 +6,32 @@ from pathlib import Path
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parents[2]
+from .paths import FROZEN, RESOURCE_ROOT, SOURCE_ROOT, USER_ROOT
 
-_version = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+# Two roots (app/paths.py): RESOURCE_ROOT holds what ships with the program (version.json,
+# config/, frontend/dist), USER_ROOT what the app writes (data/, media/, profiles/, .env).
+# From source both are the repository folder. ROOT is that folder: the name is kept for the code
+# that only runs from source (the Vite server, building the pages) and for the tests.
+ROOT = SOURCE_ROOT
+__all__ = ["APP_STAGE", "APP_VERSION", "FROZEN", "RESOURCE_ROOT", "ROOT", "USER_ROOT", "Settings", "settings"]
+
+_version = json.loads((RESOURCE_ROOT / "version.json").read_text(encoding="utf-8"))
 APP_STAGE: str = _version["stage"]
 APP_VERSION: str = _version["version"]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=os.environ.get("MCO_ENV_FILE") or ROOT / ".env", env_prefix="MCO_", extra="ignore")
+    model_config = SettingsConfigDict(env_file=os.environ.get("MCO_ENV_FILE") or USER_ROOT / ".env", env_prefix="MCO_", extra="ignore")
 
     # Profiles keep dev/test data apart from the player's: "main" is the player's own.
     profile: str = Field(default="main", pattern=r"^[a-z][a-z0-9-]{0,31}$")
-    profiles_dir: Path = ROOT / "profiles"
+    profiles_dir: Path = USER_ROOT / "profiles"
     backend_port: int = 8000
     frontend_port: int = 5173
 
-    media_dir: Path = ROOT / "media"
-    data_dir: Path = ROOT / "data"
-    database_url: str = f"sqlite:///{(ROOT / 'data' / 'app.db').as_posix()}"
+    media_dir: Path = USER_ROOT / "media"
+    data_dir: Path = USER_ROOT / "data"
+    database_url: str = f"sqlite:///{(USER_ROOT / 'data' / 'app.db').as_posix()}"
     secret_key: str = "change-me"
     cors_origins: list[str] = ["http://localhost:5173"]
 

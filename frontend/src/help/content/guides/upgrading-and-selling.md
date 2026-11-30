@@ -61,13 +61,14 @@ change.
 
 **Tags.** Under your versions. The line **"The next tag pays +N coins"** is above the field, then
 you type a tag and press **Enter**. **Click a tag to remove it:** the coins it paid are taken
-back, and the line under the value says how many ("Removed "beach" · −30 coins"). See
+back, and the line under the value says how many ("Removed "beach" · −32 coins"). See
 [Tagging and categories](#help:tagging).
 
-**Review.** If you tagged a card and later get a shinier version of it, a **Review · +N**
-button appears with the tags, showing the exact bonus. It pays once per card and rarity. The bonus
-only applies to a version you got after the card was first tagged. A version you already had when
-you tagged it does not qualify, because tagging it already paid the full rarity multiplier.
+**Review.** If you tagged a card and later get a shinier version of it, a **Review** button
+appears with the tags. A review pays no coins: coins come from scanning and tagging. It counts
+for the review goals of the day and the week, which pay packs, once per card and rarity. Only a
+version you got after the card was first tagged can be reviewed; a version you already had when
+you tagged it was paid for by the tag, at its full rarity multiplier.
 
 **Price.** The right half. Pick the version it is about: **Normal**, **Foil**, **Holo** or
 **Special** (your best copy at first). You see what a copy of it is worth today, a chart of the

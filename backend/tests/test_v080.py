@@ -145,7 +145,7 @@ def test_the_migration_numbers_existing_cards_in_scan_order(tmp_path):
             {"seed": 7, "tick": 99, "wanted": [2], "offer": {"media_id": 2, "treatment": "holo", "price": 900, "tick": 99}})})
         c.execute(text("INSERT INTO app_state VALUES ('library_peak', '5')"))
         c.execute(text("PRAGMA user_version = 6"))
-    assert migrate(eng) == SCHEMA_VERSION == 7
+    assert migrate(eng) == SCHEMA_VERSION == 8
     with eng.begin() as c:
         got = dict(c.execute(text("SELECT path, number FROM media_items")).all())
         # an offer made at the old treatment prices is withdrawn; the rest of the market stays

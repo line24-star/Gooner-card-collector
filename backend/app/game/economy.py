@@ -3,8 +3,6 @@
 Section references (§) point at the Economy Design doc; see docs/economy/technical-reference.md.
 """
 
-from datetime import date
-
 from .config import EconomyConfig, Pack
 
 # ---------------------------------------------------------------- coin sources (§2)
@@ -92,12 +90,12 @@ def upgrade_cost(cfg: EconomyConfig, current: str, need: int | None = None) -> i
     return int(round(base * need / cfg.fuse.copies / 5) * 5)
 
 
-def tag_reward(cfg: EconomyConfig, tag_index: int, multiplier: float, owned: bool = True, rush: bool = False) -> int:
+def tag_reward(cfg: EconomyConfig, tag_index: int, multiplier: float, rush: bool = False) -> int:
     """tag_index 0 = first tag on the card. The reward shrinks with every tag on the same card:
     the configured list, then `tagging.floor` (not multiplied) until `tagging.max_paid_tags`, then 0.
 
-    multiplier: the best treatment owned for this media (1.0 if none).
-    owned: False for media never pulled from a pack → pays cfg.tagging.unowned_factor.
+    multiplier: the best treatment owned for this media (1.0 if none). Only a card the player owns
+    can be tagged (v0.3.0), so the lower rate for un-pulled media (`unowned_factor`) left with v0.10.0.
     rush: a tag rush is running → × cfg.tagging.rush_multiplier.
     """
     t = cfg.tagging
@@ -110,12 +108,11 @@ def tag_reward(cfg: EconomyConfig, tag_index: int, multiplier: float, owned: boo
         base = t.extra_tags[tag_index - 1]
     else:
         return round(t.floor * boost)  # the floor is a flat coin or so, whatever the card's treatment
-    factor = 1.0 if owned else t.unowned_factor
-    return round(base * multiplier * factor * boost)
+    return round(base * multiplier * boost)
 
 
-def card_tagging_value(cfg: EconomyConfig, tags: int, multiplier: float, owned: bool = True) -> int:
-    return sum(tag_reward(cfg, i, multiplier, owned) for i in range(tags))
+def card_tagging_value(cfg: EconomyConfig, tags: int, multiplier: float) -> int:
+    return sum(tag_reward(cfg, i, multiplier) for i in range(tags))
 
 
 def review_reward(cfg: EconomyConfig, multiplier: float) -> int:
@@ -138,15 +135,6 @@ def packs_worth(cfg: EconomyConfig, packs: list[dict]) -> int:
     """What a list of pack rewards would cost at base prices: used only to compare rewards (the
     "next goal" pick and the simulator), never paid."""
     return sum(cfg.packs[p["pack"]].base_cost * p["count"] for p in packs if p["pack"] in cfg.packs)
-
-
-def next_streak(current: int, last_day: date | None, today: date) -> tuple[int, bool]:
-    """Returns (new streak length, whether today's bonus is still claimable)."""
-    if last_day == today:
-        return current, False
-    if last_day is not None and (today - last_day).days == 1:
-        return current + 1, True
-    return 1, True
 
 
 def milestones_crossed(cfg: EconomyConfig, before: float, after: float) -> list[tuple[float, list[dict]]]:
@@ -245,36 +233,15 @@ def slot_weights(cfg: EconomyConfig, pack: Pack, completeness: float, pity: floa
     return out
 
 
-# ---------------------------------------------------------------- value & selling (§4)
-
-
-def card_value(cfg: EconomyConfig, treatment: str, copies_owned: int) -> int:
-    base = cfg.treatments[treatment].value
-    extra = max(0, copies_owned - 1)
-    return round(base / (1 + cfg.selling.copy_value_decay * extra))
-
-
-def sell_rate(cfg: EconomyConfig, inflation_mult: float) -> float:
-    s = cfg.selling
-    pct = (inflation_mult - 1) * 100
-    return max(s.floor, s.base_rate - s.decay_per_inflation_pct * pct)
-
-
-def sell_price(cfg: EconomyConfig, treatment: str, copies_owned: int, inflation_mult: float) -> int:
-    return round(card_value(cfg, treatment, copies_owned) * sell_rate(cfg, inflation_mult))
-
-
 # ---------------------------------------------------------------- duplicates (§5)
+# What a copy is worth and what a sale pays is the market's business (game/market.py). The fixed
+# values of the first versions (`[selling]`, a treatment's `value`) left with v0.10.0.
 
 
 def duplicate_chance(cfg: EconomyConfig, owned_ratio: float) -> float:
     d = cfg.duplicates
     r = max(0.0, min(1.0, owned_ratio))
     return d.early_chance + (d.late_chance - d.early_chance) * r**d.curve
-
-
-def duplicate_coins(cfg: EconomyConfig, treatment: str) -> int:
-    return round(cfg.treatments[treatment].value * cfg.duplicates.convert_rate)
 
 
 def next_tier(cfg: EconomyConfig, treatment: str) -> str | None:

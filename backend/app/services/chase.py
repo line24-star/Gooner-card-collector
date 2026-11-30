@@ -371,8 +371,13 @@ def next_goal(db: Session, user: User, daily: dict, weekly: dict, mastery: dict)
     pick = gl.closest(cands)
     if pick is None:
         return None
-    return {"kind": pick.kind, "title": pick.title, "progress": pick.progress, "target": pick.target,
-            "reward": pick.reward, "href": pick.href, "claimable": pick.done}
+    out = {"kind": pick.kind, "title": pick.title, "progress": pick.progress, "target": pick.target,
+           "reward": pick.reward, "href": pick.href, "claimable": pick.done}
+    if pick.kind == "milestone" and not pick.done and waiting["next"]:
+        # v0.10.0: the exact distance, on the milestones' own measure ("14 versions to the next 1%")
+        out["versions_needed"] = waiting["next"].get("versions_needed")
+        out["at"] = waiting["next"]["at"]
+    return out
 
 
 def overview(db: Session, user: User, today: date | None = None) -> dict:
@@ -380,9 +385,14 @@ def overview(db: Session, user: User, today: date | None = None) -> dict:
     daily = period_goals(db, user, "day", today)
     weekly = period_goals(db, user, "week", today)
     mastery = mastery_status(db, user)
+    from . import retention  # late: retention asks this module for the paying tags left
+
     out = {"daily": daily, "weekly": weekly, "mastery": mastery,
            # v0.9.0: the milestones reached and waiting to be claimed, and the next one
            "milestones": milestones_status(db, user),
+           # v0.10.0: today's pack ladder and the streak (as in the wallet)
+           "ladder": retention.ladder_status(db, user, today),
+           "streak": retention.streak_status(db, user, today),
            "next": next_goal(db, user, daily, weekly, mastery)}
     db.commit()  # a milestone noted as reached is kept
     return out

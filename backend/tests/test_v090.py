@@ -863,15 +863,16 @@ def test_bulk_tagging_pays_a_quarter_through_the_ledger(client, db):
         own(db, u, m, "normal")
     before = coins(db)
     r = client.post("/api/tags/bulk", json={"media_ids": [m.id for m in items], "name": "trip"}).json()
-    # 200 cards x one tag: 1,400 coins, not the 6,000 of the full rate
-    assert r["coins_awarded"] == 200 * bulk_pay(cfg.tagging.first_tag) == 200 * 7
-    assert r["coins"] == coins(db) == before + 200 * 7
+    # 200 cards x one tag: 1,600 coins, not the 6,400 of the full rate (v0.10.0: the first tag pays 32, a quarter is 8)
+    each = bulk_pay(cfg.tagging.first_tag)
+    assert each == cfg.tagging.first_tag // 4 and r["coins_awarded"] == 200 * each
+    assert r["coins"] == coins(db) == before + 200 * each
     rows = db.scalars(select(Transaction).where(Transaction.reason == "tag")).all()
-    assert len(rows) == 200 and {t.amount for t in rows} == {7}  # one ledger row a tag, each with its key
+    assert len(rows) == 200 and {t.amount for t in rows} == {each}  # one ledger row a tag, each with its key
     assert len({t.dedupe_key for t in rows}) == 200
     # the same call again pays nothing
     again = client.post("/api/tags/bulk", json={"media_ids": [m.id for m in items[:5]], "name": "trip"}).json()
-    assert again["coins_awarded"] == 0 and coins(db) == before + 200 * 7
+    assert again["coins_awarded"] == 0 and coins(db) == before + 200 * each
 
 
 def test_bulk_tagging_floor_and_refund(client, db):

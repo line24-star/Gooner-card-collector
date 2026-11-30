@@ -31,7 +31,7 @@ treatment**. For most cards that takes three copies:
 Each row under **Your versions** says how far you are, with a small bar: "2 of 3 for a Foil". When
 you hold enough, a **Merge 3 → Foil** button appears in that row. Merging costs no coins and always
 works. Special is the highest treatment and cannot be merged further. If the card was already
-tagged, the new rarer copy can earn a **Review** bonus.
+tagged, the new rarer copy can be **reviewed** (that counts for the review goals; it pays no coins).
 
 **"Merge" and "fuse" are the same thing.** The buttons say merge. The goals still say fuse
 ("Fuse 1 card"): one merge does it.
@@ -89,7 +89,7 @@ the change.
 - **Your collector level.** Every merge gives 2 points, and the card gives more points when its best
   copy gets rarer. See [What is my collector level?](#help:collector-level)
 - **Versions and completeness.** A merge fills the version it makes, if you did not hold it yet. A
-  milestone you pass pays at once. See [How is completeness counted?](#help:completeness)
+  milestone you pass waits to be claimed on Home or Stats. See [How is completeness counted?](#help:completeness)
 
 **Sell or merge?** Merging fills versions (see above) and makes every later tag on that card pay
 more. Selling gives you coins now. A scarce card's extra copies can be worth a lot, and a valuable

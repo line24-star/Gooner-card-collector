@@ -1,0 +1,113 @@
+/* v0.10.0: the streak's flame and panel, the free-pack tiles, welcome back, your play, the
+   notification switches. Everything that moves stands still with reduced motion. */
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* ---------- the flame in the top bar ---------- */
+.pill-streak { gap: 5px; font: inherit; font-size: 0.9rem; color: var(--text); cursor: pointer; white-space: nowrap; transition: border-color 0.15s; }
+.pill-streak:hover, .pill-streak:focus-visible { border-color: var(--warn); outline: none; }
+.pill-streak:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 45%, transparent); }
+.pill-streak b { font-variant-numeric: tabular-nums; }
+.pill-streak.is-cold .streak-flame { filter: grayscale(1); opacity: 0.6; }
+.pill-streak.is-open-today { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.pill-streak.is-risk { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 18%, var(--panel-2)); color: var(--text); }
+.pill-streak.is-risk .streak-flame { display: inline-block; animation: flame-risk 1.1s ease-in-out infinite; }
+.streak-risk { font-size: 0.78rem; font-weight: 700; color: var(--danger); text-transform: uppercase; letter-spacing: 0.04em; }
+.streak-risk[hidden] { display: none; }
+@keyframes flame-risk { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25) rotate(-6deg); } }
+.is-empty .pill-streak { display: none; }
+
+.streak-pop { position: fixed; z-index: 40; box-sizing: border-box; padding: 14px 16px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+.streak-pop[hidden] { display: none; }
+.streak-pop:focus { outline: none; }
+.streak-pop-head { display: flex; align-items: center; gap: 8px; }
+.streak-pop-head b { flex: 1; min-width: 0; font-size: 1.05rem; }
+.streak-pop-flame { font-size: 1.4rem; }
+.streak-pop-lines { margin: 10px 0 0; padding: 0 0 0 18px; display: grid; gap: 6px; font-size: 0.9rem; }
+.streak-pop .btn { display: inline-block; margin-top: 12px; text-decoration: none; }
+
+/* freezes held: small icons, a filled one per freeze */
+.freezes { display: inline-flex; gap: 3px; align-items: center; }
+.freeze { font-size: 0.85rem; line-height: 1; color: var(--line); filter: grayscale(1); opacity: 0.45; }
+.freeze.is-held { color: var(--r-foil); filter: none; opacity: 1; text-shadow: 0 0 6px color-mix(in srgb, var(--r-foil) 60%, transparent); }
+.today-text .freezes { margin-top: 2px; }
+
+/* ---------- today's tiles: the button's place is kept, so a claim does not change the tile ---------- */
+.today-act { display: inline-flex; justify-content: flex-end; flex: none; min-width: 76px; }
+.today-tile.is-risk { border-color: var(--danger); box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent); }
+.free-clock b { color: var(--text); font-variant-numeric: tabular-nums; }
+/* One height for every state of a tile (ready, claimed, waiting), so the rows under it stay where they are. */
+.home-side .today-tile { min-height: 140px; }
+.today-text b { line-height: 1.25; }
+.tile.is-risk { border-color: var(--danger); }
+.inv-free-icon { grid-row: span 3; align-self: start; }
+.inv-free > b, .inv-free > .muted { grid-column: 2; }
+.inv-free-act { grid-column: 1 / -1; min-height: 40px; display: flex; align-items: center; margin-top: 6px; }
+.inv-free .inv-free-act .btn { margin-top: 0; }
+.shop-versions { margin: 6px 0 0; font-size: 0.85rem; color: var(--online); min-height: 2.5em; }
+
+.mastery-dist { display: block; font-weight: 700; color: var(--r-special); }
+
+/* ---------- welcome back ---------- */
+.home-welcome:empty { display: none; }
+.home-welcome { margin-bottom: 18px; }
+.welcome { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent), 0 0 30px color-mix(in srgb, var(--accent) 14%, transparent); margin-bottom: 0; }
+.welcome-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.welcome-head h2 { margin: 0 0 2px; }
+.welcome-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; margin-top: 12px; }
+.welcome-col h3 { margin: 0 0 6px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.welcome-value { margin: 0 0 8px; }
+.welcome-cards, .welcome-waits { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.welcome-waits li { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.welcome-card { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 4px 8px 4px 4px; border-radius: 10px; border: 1px solid var(--line-soft); border-left: 3px solid var(--rarity); background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.welcome-card:hover, .welcome-card:focus-visible { border-color: var(--accent); border-left-color: var(--rarity); outline: none; }
+.welcome-card img, .welcome-thumb { width: 36px; height: 48px; border-radius: 5px; object-fit: cover; background: var(--bg); display: grid; place-items: center; color: var(--muted); }
+.welcome-card-text { display: flex; flex-direction: column; min-width: 0; }
+.welcome-card-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-card-text .muted { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.welcome-treatment { color: var(--rarity); font-weight: 700; }
+.welcome-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+@media (max-width: 700px) { .welcome-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- your play ---------- */
+.play-weeks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.play-week { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line-soft); }
+.play-week b { font-size: 1.2rem; }
+.play-week .muted { font-size: 0.85rem; }
+.play-strip { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 3px; }
+.play-day { position: relative; aspect-ratio: 1; min-height: 8px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--line-soft); box-sizing: border-box; }
+.play-day.shade-1 { background: color-mix(in srgb, var(--accent) 28%, var(--panel-2)); }
+.play-day.shade-2 { background: color-mix(in srgb, var(--accent) 52%, var(--panel-2)); }
+.play-day.shade-3 { background: color-mix(in srgb, var(--accent) 78%, var(--panel-2)); }
+.play-day.shade-4 { background: var(--accent); }
+.play-day.is-checkin::after { content: ''; position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; border-radius: 50%; transform: translate(-50%, -50%); background: var(--coin); box-shadow: 0 0 0 1px var(--bg); }
+.play-day.is-today { outline: 2px solid var(--text); outline-offset: 1px; }
+.play-note { margin: 10px 0 0; font-size: 0.85rem; }
+@media (max-width: 560px) {
+  .play-weeks { grid-template-columns: minmax(0, 1fr); }
+  .play-strip { grid-template-columns: repeat(15, minmax(0, 1fr)); }
+}
+
+/* ---------- the Player page: notification switches, the history's filter, the config warning ---------- */
+.acct-history-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
+.acct-history-head h3 { margin: 0; }
+.acct-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; min-width: 0; }
+.acct-filter select { max-width: min(260px, 60vw); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 0.9rem; }
+.acct-lead { margin: 0 0 10px; }
+.notify-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 20px; }
+.notify-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; cursor: pointer; }
+.notify-text { display: flex; flex-direction: column; min-width: 0; }
+.notify-text .muted { font-size: 0.85rem; }
+.switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 24px; margin: 0; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
+.switch:checked { background: color-mix(in srgb, var(--online) 45%, var(--panel-2)); border-color: var(--online); }
+.switch:checked::after { transform: translateX(20px); background: var(--text); }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch:disabled { opacity: 0.6; cursor: progress; }
+.notify-note { min-height: 1.3em; margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+.acct-warn { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 0.9rem; background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-streak.is-risk .streak-flame { animation: none; }
+  .switch, .switch::after, .pill-streak { transition: none; }
+}

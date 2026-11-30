@@ -2,7 +2,9 @@ import './styles/tokens.css'
 import './style.css'
 import './cards/cards.css'
 import { remountOn, startRouter, type Page } from './app/router.ts'
-import { renderShell, setActiveNav } from './app/shell.ts'
+import { startReach } from './app/reach.ts'
+import { renderShell, setActiveNav, STOP_DIALOG } from './app/shell.ts'
+import { showConfigWarning } from './ui/configWarning.ts'
 import { installErrorReporting } from './data/clientLog.ts'
 import { getState, initData, loadConfig, onLibraryChange, subscribe } from './data/store.ts'
 import { accountPage } from './pages/account.ts'
@@ -38,13 +40,14 @@ const LABELS: Record<ServerState, string> = {
 
 onServerState((s) => {
   statusEl.textContent = LABELS[s]
+  statusEl.title = LABELS[s] // on a narrow window only the light is shown
   statusEl.dataset.state = s
   stopBtn.disabled = s === 'stopped'
   stoppedEl.hidden = s !== 'stopped'
 })
 
 stopBtn.addEventListener('click', async () => {
-  if (!(await confirmDialog({ title: 'Stop the server?', text: 'The app closes. Your collection is saved. Run start.bat to start again.', confirm: 'Stop the server', cancel: 'Keep playing' }))) return
+  if (!(await confirmDialog(STOP_DIALOG))) return
   await stopServer()
 })
 document.querySelector<HTMLButtonElement>('#help')!.addEventListener('click', () => void openHelp())
@@ -62,4 +65,6 @@ void Promise.all([loadConfig(), initData()])
     // The library can become empty while playing (the folder was switched or emptied).
     subscribe((s) => { if (shouldShowSetup(s.mode) && !location.hash.startsWith(`#/${SETUP_ID}`)) location.hash = `#/${SETUP_ID}` })
     void initHelp() // after the route is set, so it can see #/setup and leave the welcome tour to that page
+    startReach() // the play log's heartbeat, the count in the title, notifications
+    showConfigWarning(getState().configWarning)
   })

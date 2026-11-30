@@ -91,8 +91,12 @@ export interface OpeningOptions {
   inspect?: (id: number, price?: boolean) => void
   /** "sells for 🪙 31 instead of 24" for a wanted card, or '' (for the prompt after a pack). */
   wantedText?: (card: PulledCard['card']) => string
-  /** Today's free pack: 'ready' to claim, or null. */
+  /** A free pack: 'ready' to claim, or null. */
   freePack?: () => 'ready' | null
+  /** v0.10.0: how many free packs can be claimed now. */
+  freeCount?: () => number
+  /** v0.10.0: one line about the day's ladder ("2 more packs today: 1 Standard pack"), '' for none. */
+  ladderLine?: () => Promise<string>
   /** The treatment one step above this one (for the near-miss line), or null at the top. */
   nextTreatment?: (id: string) => string | null
   /** Display name of a treatment id, e.g. "Foil". */
@@ -333,11 +337,11 @@ export interface PrimaryAction { kind: 'next' | 'another' | 'buy' | 'free' | 'ea
  * sealed pack, then buying one. Only when none of that is possible does it point at a way to get
  * a pack (today's free pack, or tagging for coins). "Close" is never the main button.
  */
-export function primaryAction(o: { remaining: number; sealed: number; coins: number; price: number; freeReady?: boolean }): PrimaryAction {
+export function primaryAction(o: { remaining: number; sealed: number; coins: number; price: number; freeReady?: boolean; freeCount?: number }): PrimaryAction {
   if (o.remaining > 0) return { kind: 'next', label: `Next pack (${o.remaining} to go)` }
   if (o.sealed > 0) return { kind: 'another', label: `Open another · ${o.sealed} sealed` }
   if (o.coins >= o.price) return { kind: 'buy', label: `Buy and open another · 🪙 ${o.price.toLocaleString()}` }
-  if (o.freeReady) return { kind: 'free', label: 'Claim your free pack' }
+  if (o.freeReady) return { kind: 'free', label: (o.freeCount ?? 1) > 1 ? `Claim a free pack · ${o.freeCount} ready` : 'Claim your free pack' }
   return { kind: 'earn', label: 'Tag these cards to earn coins' }
 }
 
@@ -656,6 +660,7 @@ export function openPacks(opts: OpeningOptions): void {
         </div>
         <div class="opening-foot">
           <p class="opening-summary" data-el="summary" role="status"></p>
+          <p class="ladder-hint" data-el="ladder-hint" role="status"></p>
           <div class="opening-actions" data-el="actions">
             <button class="btn btn-ghost" data-act="all" disabled>Reveal all</button>
           </div>
@@ -820,7 +825,7 @@ export function openPacks(opts: OpeningOptions): void {
     announce() // every card is face up: now the milestone toast, and the balance below includes it
     const hudEl = root.querySelector('.opening-hud')
     if (hudEl) hudEl.outerHTML = hud()
-    const main = primaryAction({ remaining, sealed: opts.sealed(), coins: opts.coins(), price: opts.price(), freeReady: opts.freePack?.() === 'ready' })
+    const main = primaryAction({ remaining, sealed: opts.sealed(), coins: opts.coins(), price: opts.price(), freeReady: opts.freePack?.() === 'ready', freeCount: opts.freeCount?.() })
     const primary = main.kind === 'next' ? `<button class="btn" data-act="next" data-focus>${esc(main.label)}</button>`
       : main.kind === 'another' || main.kind === 'buy' ? `<button class="btn" data-act="another" data-focus>${esc(main.label)}</button>`
         : main.kind === 'free' ? `<button class="btn" data-go="#/packs" data-focus>${esc(main.label)}</button>`
@@ -834,6 +839,12 @@ export function openPacks(opts: OpeningOptions): void {
     if (prompts) actions.insertAdjacentHTML('beforebegin', `<div class="opening-steps" role="group" aria-label="What you can do with these cards">${prompts}</div>`)
     actions.innerHTML = `${primary}<button class="btn btn-ghost" data-act="close">Close</button>`
     actions.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
+    // The day's ladder, in one line under the summary. Its place is there before the text is (no jump).
+    const ladderEl = root.querySelector<HTMLElement>('[data-el="ladder-hint"]')
+    if (ladderEl && opts.ladderLine) {
+      const mine = pulls
+      void opts.ladderLine().then((line) => { if (mine === pulls && ladderEl.isConnected) ladderEl.textContent = line ? `Today's ladder: ${line}` : '' }).catch(() => {})
+    }
   }
 
   sealed()

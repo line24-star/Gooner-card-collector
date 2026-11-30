@@ -46,7 +46,7 @@ def test_migrates_v2_to_v3_keeps_media(tmp_path):
     with eng.begin() as c:
         for sql in V2_SCHEMA:
             c.execute(text(sql))
-    assert migrate(eng) == SCHEMA_VERSION == 7
+    assert migrate(eng) == SCHEMA_VERSION == 8
     insp = inspect(eng)
     cols = {c["name"] for c in insp.get_columns("media_items")}
     assert {"size_bytes", "width", "height", "format", "duration_s", "mtime", "missing", "title", "number"} <= cols

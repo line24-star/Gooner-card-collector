@@ -7,7 +7,8 @@ Per slot:
      pack has slots repeats cards, so the pack is always full (v0.7.1).
   3. Classify: not owned → "new"; owned below the rolled tier → "better"; a treatment you hold no
      copy of, below your best → "version" (v0.7.1: it is not a duplicate, it fills a version);
-     otherwise "duplicate": an extra copy (older configs: a chance to upgrade, else coins).
+     otherwise "duplicate": an extra copy. (The outcome "upgraded" is only found in packs stored
+     before v0.4.0.)
 """
 
 import random
@@ -103,19 +104,10 @@ def roll_pack(
             pulls.append(Pull(item.media_id, treatment, "new", near))
         elif tier > best:
             pulls.append(Pull(item.media_id, treatment, "better", near))
-        elif cfg.duplicates.keep_copies:
+        else:
             # A treatment you hold no copy of is a new version of the card, not a duplicate. A real
             # duplicate is simply another copy: the player decides whether to sell it or fuse it.
             pulls.append(Pull(item.media_id, treatment, "duplicate" if treatment in held else "version", near))
-        else:
-            best_t = item.best_treatment(cfg)
-            up = eco.next_tier(cfg, best_t) if best_t else None
-            if up and rng.random() < cfg.duplicates.upgrade_chance:
-                pulls.append(Pull(item.media_id, treatment, "upgraded", near, upgraded_to=up))
-            else:
-                pulls.append(
-                    Pull(item.media_id, treatment, "duplicate", near, coins=eco.duplicate_coins(cfg, treatment))
-                )
 
     tier_of = {t.id: t.tier for t in cfg.tiers()}
     # Reveal rarest last, by what each card SHOWS: an upgraded duplicate reveals as its upgraded_to.
@@ -149,6 +141,39 @@ def ends_dry_run(cfg: EconomyConfig, pulls: list[Pull]) -> bool:
     return any(p.treatment in cfg.pity.treatments for p in pulls)
 
 
+def expected_versions(cfg: EconomyConfig, pack: Pack, pool: list[PoolItem], completeness: float = 0.0) -> float:
+    """How many empty version slots (Foil, Holo, Special) one pack of this kind fills on average,
+    for this pool as it is now (v0.10.0: "what this pack does for versions").
+
+    Per card slot: the chance of each treatment above Normal (the pack's own odds) times the chance
+    that the card pulled does not hold it yet. A card not owned holds nothing; an owned card is
+    picked by weight among the owned ones (`duplicate_chance` decides between the two groups, as in
+    `roll_pack`). Times the pack's size, and never more than the slots still empty.
+
+    Left out: a card comes once per pack and a pack can fill the same slot only once. Both matter
+    only in a library of a few cards; `tests/test_v0100.py` compares with rolled packs."""
+    if not pool:
+        return 0.0
+    weights = eco.slot_weights(cfg, pack, completeness)
+    total = sum(w for _, w in weights) or 1.0
+    slot_ids = set(eco.slot_treatments(cfg))
+    owned = [p for p in pool if p.owned and any(p.owned.values())]
+    n_unowned = len(pool) - len(owned)
+    if owned and n_unowned:
+        p_owned = eco.duplicate_chance(cfg, len(owned) / len(pool))
+    else:
+        p_owned = 1.0 if owned else 0.0
+    w_owned = sum(p.weight for p in owned) or 1.0
+    per_slot = 0.0
+    for tid, w in weights:
+        if tid not in slot_ids or w <= 0:
+            continue
+        lacking = sum(p.weight for p in owned if p.owned.get(tid, 0) <= 0) / w_owned if owned else 0.0
+        per_slot += w / total * (p_owned * lacking + (1 - p_owned))
+    empty = len(pool) * len(slot_ids) - sum(1 for p in owned for t in slot_ids if p.owned.get(t, 0) > 0)
+    return max(0.0, min(pack.size * per_slot, float(empty)))
+
+
 # ---------------------------------------------------------------- RTP (§6)
 
 
@@ -164,10 +189,8 @@ def pull_value(cfg: EconomyConfig, pull: Pull, item: PoolItem) -> float:
         return eco.review_reward(cfg, t.multiplier)
     if pull.outcome == "upgraded" and pull.upgraded_to:
         return eco.review_reward(cfg, cfg.treatments[pull.upgraded_to].multiplier)
-    if cfg.duplicates.keep_copies:
-        # A kept duplicate is worth what the market pays for it.
-        return item.value * cfg.market.treatment_value.get(pull.treatment, 1.0) ** item.premium * cfg.market.sell_rate
-    return pull.coins
+    # A kept duplicate is worth what the market pays for it.
+    return item.value * cfg.market.treatment_value.get(pull.treatment, 1.0) ** item.premium * cfg.market.sell_rate
 
 
 def estimate_rtp(

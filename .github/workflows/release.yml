@@ -1,0 +1,97 @@
+# Builds the one-file app for Windows, macOS and Linux when a version tag (v*) is pushed, and
+# attaches the three zipped programs to a GitHub release of that tag.
+#
+# Each program is built on its own system by backend/tools/build_app.py, which
+#   - runs the backend tests and builds only when they pass,
+#   - builds the pages and the program,
+#   - starts the built program once on a throw-away data folder (no window): the health check
+#     and the page must answer, and a stop request must end it.
+# A release is published only when all three builds passed. Versions below 1.0 are pre-releases.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install the backend with the test and build tools
+        run: python -m pip install -e "backend[dev,build]"
+
+      - name: The tag matches version.json
+        shell: bash
+        run: |
+          version="$(python -c "import json; print(json.load(open('version.json'))['version'])")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but version.json says $version." >&2
+            exit 1
+          fi
+
+      - name: Frontend checks
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run
+
+      - name: Backend tests, pages, program, start check, zip
+        working-directory: backend
+        run: python -m tools.build_app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}
+          path: dist-app/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          pattern: app-*
+          merge-multiple: true
+
+      - name: Create the release with the three files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l files
+          flags=""
+          case "$GITHUB_REF_NAME" in
+            v0.*) flags="--prerelease" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" files/*.zip \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag \
+            $flags

@@ -28,7 +28,10 @@ What is left:
   take a collector's offer, or buy a copy that fills one of your empty version slots.
 - **More tags.** A card pays for up to 12 tags, 1 coin each after the fourth. **Organize** offers
   the cards that still pay.
-- **The daily check-in and the free pack.**
+- **The daily check-in, the streak and the free packs.** A free pack arrives every 6 hours, and
+  every 7th day of your streak pays a Deluxe pack. See [The streak and its freezes](#help:streak-and-freezes).
+- **Today's ladder.** Steps for packs opened and for paid tags, new every day.
+  See [Today's ladder](#help:daily-ladder).
 
 The tile **Your next goal** on Home always names the one goal that is closest.
 

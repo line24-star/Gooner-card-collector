@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session
 
 from .. import logs
 from ..db import get_db
+from ..game import ledger
 from ..models import (
-    AppState, AuditLog, CollectionEntry, MediaItem, Pack, SetCredit, Tag, TagSlot, Transaction, TutorialProgress, User,
+    AppState, AuditLog, CollectionEntry, MediaItem, Pack, PlayDay, SetCredit, Tag, TagSlot, Transaction, TutorialProgress, User,
     media_tags,
 )
 from ..services import desktop, folders, market
+from ..services.retention import NOTIFY_KEY
 from ..services.rewards import LIBRARY_PEAK_KEY
 from ..services.wallet import local_user
 
@@ -44,7 +46,8 @@ def _payload(db: Session) -> dict:
     row = db.get(AppState, NAME_KEY)
     by_reason = db.execute(
         select(Transaction.reason, func.sum(Transaction.amount), func.count())
-        .where(Transaction.user_id == user.id)
+        # coin changes only (v0.10.0): a pack reward is a row with amount 0 and was listed as "+0"
+        .where(Transaction.user_id == user.id, Transaction.amount != 0)
         .group_by(Transaction.reason)
     ).all()
     present = select(MediaItem.id).where(MediaItem.missing.is_(False))
@@ -62,7 +65,7 @@ def _payload(db: Session) -> dict:
         "earned": sum(total for _, total, _ in by_reason if total > 0),
         "spent": -sum(total for _, total, _ in by_reason if total < 0),
         "by_reason": sorted(
-            ({"reason": reason, "total": total, "count": n} for reason, total, n in by_reason),
+            ({"reason": reason, "label": ledger.label(reason), "total": total, "count": n} for reason, total, n in by_reason),
             key=lambda r: -abs(r["total"]),
         ),
         "cards_total": folders.media_count(db),
@@ -96,7 +99,8 @@ class ResetIn(BaseModel):
 def reset(body: ResetIn, db: Session = Depends(get_db)) -> dict:
     """Wipe the player's progress for a clean start. The body must carry confirm = "RESET".
 
-    Gone: coins and their history, sealed and opened packs, pulled cards, tags, streak, checklist,
+    Gone: coins and their history, sealed and opened packs, pulled cards, tags, streak (with its
+    freezes), the play log, the free-pack timer, the day's ladder, checklist,
     tours, set rewards, the goals picked for today and this week, mastery (its points come from the
     cards and fuses, its paid levels from the ledger, so the levels pay again like every other
     one-time reward), the market's history. Kept: the imported library (with the names the player
@@ -105,9 +109,12 @@ def reset(body: ResetIn, db: Session = Depends(get_db)) -> dict:
     if body.confirm != "RESET":
         raise HTTPException(422, detail={"message": 'Type RESET to confirm.'})
     for table in (media_tags, SetCredit.__table__, TagSlot.__table__, CollectionEntry.__table__, Pack.__table__, Transaction.__table__,
+                  PlayDay.__table__,
                   TutorialProgress.__table__, Tag.__table__, AuditLog.__table__, User.__table__):
         db.execute(table.delete())
-    keep = {"media_dir", "initial_scan_done", "initial_import_until", NAME_KEY, LIBRARY_PEAK_KEY}
+    # v0.10.0: the play log goes too (PlayDay above, and the "last seen" in app_state); the
+    # notification switches are a setting, not progress, and stay.
+    keep = {"media_dir", "initial_scan_done", "initial_import_until", NAME_KEY, LIBRARY_PEAK_KEY, NOTIFY_KEY}
     for row in db.scalars(select(AppState)).all():
         if row.key not in keep:
             db.delete(row)

@@ -24,7 +24,7 @@ version come first because they pay the most. Click the card to see it full scre
 [Take the Organize tour](#tour:organize)
 
 **A wrong tag?** Click it. In Organize and in the card panel a click on one of the card's tags
-removes it and takes back the coins it paid ("Removed "beach" · −30 coins"). Add the right tag
+removes it and takes back the coins it paid ("Removed "beach" · −32 coins"). Add the right tag
 and it pays again.
 
 **Keep going when everything has a tag.** When no untagged card is left, Organize offers a batch
@@ -44,7 +44,7 @@ that pays. It is the fast way to sort cards, not the way to earn.
 with a count for each. Click one to show only those cards. A category shows its own cards
 and those of the tags directly under it. Click it again, or the × on the filter chip, to clear it.
 
-**Coins.** The first tag on a card pays 30 coins, the next three pay 10, 5 and 2. Rarer cards
+**Coins.** The first tag on a card pays 32 coins, the next three pay 10, 5 and 2. Rarer cards
 multiply that: Foil ×1.5, Holo ×2.5, Special ×3.5. After the fourth tag, every further tag pays
 1 coin, up to 12 paid tags per card. More tags than that pay nothing, but they still help you find
 the card. Tagging the same card with the same tag again never pays twice. Removing a tag takes back the

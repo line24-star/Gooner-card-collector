@@ -1,13 +1,18 @@
 /**
  * Stats: where the collection stands and what is closest. Completeness with the next milestone,
- * streak and pack counts, the treatments you own, weekly goals, sets, your latest packs and near
- * misses. It always ends in an action (open packs, tag cards).
+ * streak and pack counts, your play (this week, last week and a strip of the last 30 days), the
+ * treatments you own, weekly goals, sets, your latest packs and near misses. It always ends in an
+ * action (open packs, tag cards).
  */
 
 import { cardHTML, enableTilt, esc } from '../cards/card.ts'
 import { visualFor } from '../cards/treatments.ts'
-import { fetchHistory, type History, type RecentPack } from '../data/economyApi.ts'
+import { fetchHistory, rewardText, type History, type RecentPack } from '../data/economyApi.ts'
+import { fetchPlayLog, type PlayLog } from '../data/retentionApi.ts'
 import { affordable, completeness, getState, subscribe, versionsText } from '../data/store.ts'
+import { countTo } from '../fx/effects.ts'
+import { dayShade, dayText, freezesText, inDaysText, playSumText } from '../ui/retentionText.ts'
+import './retention.css'
 import { openHelp } from '../help/index.ts'
 import type { Card, TreatmentInfo } from '../data/types.ts'
 import type { Page } from '../app/router.ts'
@@ -34,6 +39,38 @@ export function ownedBreakdown(cards: Card[], treatments: TreatmentInfo[], total
     rows: treatments.map((t) => ({ t, n: owned.filter((c) => c.treatment === t.id).length })),
     unpulled: Math.max(0, total - owned.length),
   }
+}
+
+/** The big percentage on Stats: one decimal, always ("12.0%"), so the digits do not jump while it counts. */
+export const statsPctText = (pct: number): string => `${pct.toFixed(1)}%`
+
+/** The Streak tile's second line: what is open today, then the next streak reward. */
+export function streakTileText(w: { canCheckIn: boolean; streak: { atRisk: boolean; checkedInToday: boolean; freezes: number; maxFreezes: number; nextReward: { atDay: number; inDays: number; reward: { pack: string; count: number }[] } | null } }): string {
+  const parts: string[] = []
+  if (w.streak.atRisk) parts.push("At risk: today's check-in is missing")
+  else if (w.canCheckIn) parts.push('Check in on Home to unlock your free pack')
+  const next = w.streak.nextReward
+  if (next && rewardText(next.reward)) parts.push(`${rewardText(next.reward)} ${inDaysText(next.inDays, w.streak.checkedInToday)}`)
+  parts.push(freezesText(w.streak))
+  return parts.join(' · ')
+}
+
+/**
+ * "Your play": this week and last week in the player's own numbers, and one cell per day for the
+ * last 30 days, darker with more play, a dot for a check-in. A record, not a score: no targets,
+ * no verdicts, no comparison with anyone.
+ */
+export function playHTML(log: PlayLog): string {
+  const week = (label: string, s: PlayLog['this_week']) => `<div class="play-week">
+      <span class="tile-label">${label}</span>
+      <b>${s.days_played.toLocaleString()} ${s.days_played === 1 ? 'day' : 'days'} played</b>
+      <span class="muted">${esc(playSumText(s).split(' · ').slice(1).join(' · '))}</span>
+    </div>`
+  return `<div class="play-weeks">${week('This week', log.this_week)}${week('Last week', log.last_week)}</div>
+    <ol class="play-strip" aria-label="The last ${log.days.length} days, oldest first">${log.days.map((d) => `
+      <li class="play-day shade-${dayShade(d)}${d.checked_in ? ' is-checkin' : ''}${d.day === log.today ? ' is-today' : ''}" title="${esc(dayText(d))}"><span class="visually-hidden">${esc(dayText(d))}</span></li>`).join('')}</ol>
+    <p class="muted play-note">One cell a day, oldest on the left: darker with more play, a dot for a check-in, a frame around today.
+      Minutes count the time this page was in front. It is your own record and stays in your database on this computer.</p>`
 }
 
 export function packLine(p: RecentPack, packName: (id: string | null) => string, treatmentName: (id: string) => string): string {
@@ -69,7 +106,7 @@ export const statsPage: Page = {
     el.innerHTML = `
       <section class="stats-hero">
         <div class="stats-big">
-          <span class="stats-pct">${(c.complete * 100).toFixed(1)}%</span>
+          <span class="stats-pct" data-el="pct" data-value="0">${statsPctText(0)}</span>
           <span class="muted">of all versions held · ${versionsText(c)} · ${c.owned.toLocaleString()} of ${c.total.toLocaleString()} cards pulled · ${c.tagged.toLocaleString()} of them tagged</span>
           <div class="progress progress-lg"><div class="progress-fill" style="width:${c.complete * 100}%"></div></div>
           ${ms ? `<div class="stats-next">
@@ -88,10 +125,15 @@ export const statsPage: Page = {
 
       <section class="home-tiles">
         <div class="tile"><span class="tile-label">Coins</span><b data-el="coins">${coinsTileText(w.coins)}</b><a href="#/account">Coin history</a></div>
-        <div class="tile"><span class="tile-label">Streak</span><b>Day ${w.streakDays}</b>
-          <span class="muted">${w.canCheckIn ? 'Check in on Home to unlock your free pack' : 'Tomorrow: the next free pack'}</span></div>
+        <div class="tile${w.streak.atRisk ? ' is-risk' : ''}"><span class="tile-label">Streak</span><b>Day ${w.streakDays}</b>
+          <span class="muted">${esc(streakTileText(w))}</span></div>
         <div class="tile"><span class="tile-label">Packs today</span><b data-el="packs-today">…</b>
           <span class="muted" data-el="packs-line">${w.packsOpened.toLocaleString()} bought in total</span></div>
+      </section>
+
+      <section class="panel play" aria-labelledby="play-title">
+        <h3 id="play-title">Your play</h3>
+        <div data-el="play"><p class="muted">Loading…</p></div>
       </section>
 
       <div data-el="daily"></div>
@@ -133,6 +175,10 @@ export const statsPage: Page = {
         <div data-el="near"><p class="muted">Loading…</p></div>
       </section>`
 
+    // The percentage counts up like the other numbers (at once with reduced motion).
+    countTo(el.querySelector<HTMLElement>('[data-el="pct"]')!, c.complete * 100, 600, statsPctText)
+    fetchPlayLog(30).then((log) => { if (alive) el.querySelector<HTMLElement>('[data-el="play"]')!.innerHTML = playHTML(log) })
+      .catch(() => { if (alive) el.querySelector<HTMLElement>('[data-el="play"]')!.innerHTML = '<p class="muted">Could not load this right now.</p>' })
     void renderDaily(el.querySelector<HTMLElement>('[data-el="daily"]')!)
     void renderGoals(el.querySelector<HTMLElement>('[data-el="goals"]')!)
     void renderSets(el.querySelector<HTMLElement>('[data-el="sets"]')!)

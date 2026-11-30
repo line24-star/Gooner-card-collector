@@ -1,4 +1,7 @@
-/** App chrome: top bar (brand, coins, the version pill, value, status, sound, help, stop) + nav + outlet. */
+/**
+ * App chrome: top bar (brand, coins, the version pill, value, the streak's flame, status, sound, help, stop) + nav + outlet.
+ * In the app's own window the status light and the Stop button are not shown: see `inOwnWindow`.
+ */
 
 import { health } from '../data/api.ts'
 import { visualFor } from '../cards/treatments.ts'
@@ -7,7 +10,9 @@ import { affordable, completeness, getState, onSlotsChange, packCost, pctText, s
 import type { SlotsChange } from '../data/types.ts'
 import { countTo } from '../fx/effects.ts'
 import { isMuted, setMuted } from '../fx/sound.ts'
+import { countdownText } from '../ui/countdown.ts'
 import { initInbox } from '../ui/inbox.ts'
+import { initStreak } from './streak.ts'
 import { runScan } from '../ui/scanFlow.ts'
 import { toast } from '../ui/toast.ts'
 import { VERSION_LABEL } from '../version.ts'
@@ -21,13 +26,21 @@ export function valueChangeText(change: number): string {
   return `${change > 0 ? '▲' : '▼'} ${shown}%`
 }
 
-/** The mark on the Packs button: how many sealed packs wait, or "free" when only today's free pack does. '' = nothing. */
-export function packsBadge(sealed: number, freeReady: boolean): string {
-  return sealed > 0 ? (sealed > 99 ? '99+' : String(sealed)) : freeReady ? 'free' : ''
+/**
+ * The mark on the Packs button: how many sealed packs wait, or the free packs when only those do
+ * ("free", "2 free"). '' = nothing. `free` is how many free packs can be claimed now.
+ */
+export function packsBadge(sealed: number, free: number | boolean): string {
+  const n = Number(free)
+  return sealed > 0 ? (sealed > 99 ? '99+' : String(sealed)) : n > 1 ? `${n} free` : n > 0 ? 'free' : ''
 }
-export function packsTitle(sealed: number, canBuy: number, freeReady: boolean): string {
+/** The Packs button's tooltip. `nextFree`: the countdown text to the next timed pack, when one is on its way. */
+export function packsTitle(sealed: number, canBuy: number, free: number | boolean, nextFree = ''): string {
+  const n = Number(free)
   const parts = [sealed > 0 ? `${sealed} sealed ${sealed === 1 ? 'pack' : 'packs'} to open` : 'No sealed packs']
-  if (freeReady) parts.push('your free pack is ready')
+  if (n === 1) parts.push('your free pack is ready')
+  else if (n > 1) parts.push(`${n} free packs are ready`)
+  if (nextFree) parts.push(`${n > 0 ? 'another' : 'a'} free pack in ${nextFree}`)
   parts.push(canBuy > 0 ? `you can afford ×${canBuy}` : 'not enough coins for a pack')
   return parts.join(' · ')
 }
@@ -56,23 +69,51 @@ export function profileBadge(profile: string | undefined): string | null {
   return profile && profile !== 'main' ? `TEST · ${profile}` : null
 }
 
+/**
+ * Does the app run in its own window (v0.10.0)? The server says so in `/api/health` ("window") when
+ * its launcher opened one. Closing that window stops the app, so the Stop button and the Online
+ * light leave the top bar there. A browser tab and developer mode keep both.
+ */
+export function inOwnWindow(health: { window?: boolean } | undefined): boolean {
+  return health?.window === true
+}
+
+/** What the full-screen "Server stopped" message says below its title. */
+export function stoppedText(ownWindow: boolean): string {
+  return ownWindow
+    ? 'You can close this window. Start the app again to keep playing.'
+    : 'You can close this tab. Start the app again to keep playing.'
+}
+
+/**
+ * The question before the Stop button stops the app. It names no file to start again: the app can
+ * be the one-file program, a source checkout started by a script, in its own window or in a tab.
+ */
+export const STOP_DIALOG = {
+  title: 'Stop the app?',
+  text: 'The app stops and this page goes dark. Your collection is saved. To play again, start the app the way you started it today.',
+  confirm: 'Stop the app',
+  cancel: 'Keep playing',
+}
+
 export function renderShell(root: HTMLElement, pages: Page[]): HTMLElement {
   root.innerHTML = `
   <header class="topbar">
     <a class="brand" href="#/home"><span class="brand-mark">✦</span><span class="brand-name">Media Collection</span></a>
     <div class="topbar-stats">
       <span class="pill pill-coins" data-tour="coins" title="Coins"><span aria-hidden="true">🪙</span> <b id="coin-count">0</b></span>
-      <a class="pill pill-versions" href="#/collection?filter=missing&from=pill" data-tour="versions-pill"><b id="ver-filled">0</b><span class="muted">/</span><span id="ver-total">0</span><span class="muted">versions</span><b id="ver-delta" class="pill-delta" role="status" hidden></b></a>
-      <a class="pill pill-value" href="#/market" data-tour="value-pill" title="What all your cards are worth on the market today. Click for the market."><span aria-hidden="true">📈</span> <b id="value-count">0</b><span class="muted"> value</span> <b id="value-change" class="pill-change"></b></a>
+      <a class="pill pill-versions" href="#/collection?filter=missing&from=pill" data-tour="versions-pill"><b id="ver-filled">0</b><span class="muted">/</span><span id="ver-total">0</span><span class="muted pill-word">versions</span><b id="ver-delta" class="pill-delta" role="status" hidden></b></a>
+      <a class="pill pill-value" href="#/market" data-tour="value-pill" title="What all your cards are worth on the market today. Click for the market."><span aria-hidden="true">📈</span> <b id="value-count">0</b><span class="muted pill-word"> value</span> <b id="value-change" class="pill-change"></b></a>
+      <button id="streak" type="button" class="pill pill-streak" data-tour="streak" aria-expanded="false" aria-haspopup="dialog"><span class="streak-flame" aria-hidden="true">🔥</span><b data-el="streak-days">0</b><span class="streak-risk" data-el="streak-risk" hidden>at risk</span></button>
     </div>
     <div class="topbar-right">
-      <button id="scan" type="button" class="scan-btn" data-tour="scan" title="Look in your media folder for new photos and videos">⟳ Scan</button>
+      <button id="scan" type="button" class="scan-btn" data-tour="scan" title="Look in your media folder for new photos and videos" aria-label="Scan your media folder"><span aria-hidden="true">⟳</span><span class="btn-word" data-el="scan-word">Scan</span></button>
       <span id="status" class="status" data-tour="status"></span>
       <button id="inbox" type="button" class="icon-btn inbox-btn" data-tour="inbox" aria-expanded="false" title="Messages" aria-label="Messages"><span class="inbox-icon-env" aria-hidden="true">✉</span><span class="inbox-flag" hidden></span><span class="inbox-badge" hidden></span></button>
       <a id="account-link" class="icon-btn" href="#/account" data-tour="account" title="Your player page" aria-label="Your player page">👤</a>
       <button id="mute" type="button" class="icon-btn" aria-label="Toggle sound"></button>
       <button id="help" type="button" class="icon-btn" data-tour="help" title="Help (?)" aria-label="Help">?</button>
-      <button id="stop" type="button" class="stop" data-tour="stop">Stop</button>
+      <button id="stop" type="button" class="stop" data-tour="stop" title="Stop the app" aria-label="Stop the app"><span class="stop-icon" aria-hidden="true">⏻</span><span class="btn-word">Stop</span></button>
     </div>
   </header>
   <div class="import-bar" id="import-bar" role="status" hidden><span id="import-text"></span><progress id="import-progress" max="1" value="0"></progress></div>
@@ -84,7 +125,7 @@ export function renderShell(root: HTMLElement, pages: Page[]): HTMLElement {
   <div id="stopped" class="stopped" hidden>
     <div>
       <h2>Server stopped</h2>
-      <p>You can close this tab. Run <code>start.bat</code> to start again.</p>
+      <p id="stopped-text">${stoppedText(false)}</p>
     </div>
   </div>`
 
@@ -100,18 +141,20 @@ export function renderShell(root: HTMLElement, pages: Page[]): HTMLElement {
   const packsLink = root.querySelector<HTMLElement>('[data-nav="packs"]')!
   const valuePill = root.querySelector<HTMLElement>('.pill-value')!
   initInbox(root.querySelector<HTMLButtonElement>('#inbox')!)
+  initStreak(root.querySelector<HTMLButtonElement>('#streak')!)
   const scanBtn = root.querySelector<HTMLButtonElement>('#scan')!
+  const scanWord = scanBtn.querySelector<HTMLElement>('[data-el="scan-word"]')!
   scanBtn.addEventListener('click', async () => {
     if (scanBtn.disabled) return
     scanBtn.disabled = true
-    scanBtn.textContent = '⟳ Scanning…'
+    scanWord.textContent = 'Scanning…'
     try {
       await runScan() // asks first when it would add files, and says what it found
     } catch (err) {
       toast(err instanceof Error ? err.message : 'The scan did not start. Try again.', { kind: 'warn' })
     } finally {
       scanBtn.disabled = false
-      scanBtn.textContent = '⟳ Scan'
+      scanWord.textContent = 'Scan'
     }
   })
 
@@ -123,11 +166,13 @@ export function renderShell(root: HTMLElement, pages: Page[]): HTMLElement {
     const sealed = sealedTotal()
     const cheapest = [...s.packTypes].sort((a, b) => packCost(a) - packCost(b))[0]
     const canBuy = cheapest ? affordable(cheapest) : 0
-    const badge = packsBadge(sealed, s.wallet.freePack.available)
+    const fp = s.wallet.freePack
+    const badge = packsBadge(sealed, fp.count)
     packsBadgeEl.textContent = badge
     packsBadgeEl.hidden = badge === ''
-    packsBadgeEl.classList.toggle('is-free', sealed === 0 && s.wallet.freePack.available)
-    packsLink.title = packsTitle(sealed, canBuy, s.wallet.freePack.available)
+    packsBadgeEl.classList.toggle('is-free', sealed === 0 && fp.count > 0)
+    const nextFree = fp.timed.waiting < fp.timed.cap && fp.timed.nextAt ? countdownText(fp.timed.nextAt) : ''
+    packsLink.title = packsTitle(sealed, canBuy, fp.count, nextFree === 'now' ? '' : nextFree)
     const ch = s.wallet.collectionChange
     changeEl.textContent = valueChangeText(ch.change)
     changeEl.className = `pill-change ${ch.change > 0.0005 ? 'is-up' : ch.change < -0.0005 ? 'is-down' : ''}`
@@ -163,7 +208,12 @@ export function renderShell(root: HTMLElement, pages: Page[]): HTMLElement {
     }, PILL_DELTA_MS)
   })
 
-  health().then((h) => {
+  health().then((h: { profile?: string; window?: boolean }) => {
+    if (inOwnWindow(h)) {
+      // Hidden by a class, not removed: the page's start-up code still finds both elements.
+      root.classList.add('in-window')
+      root.querySelector<HTMLElement>('#stopped-text')!.innerHTML = stoppedText(true)
+    }
     const label = profileBadge(h.profile)
     if (!label) return
     const badge = root.querySelector<HTMLElement>('#profile-badge')!

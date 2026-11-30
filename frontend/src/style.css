@@ -116,6 +116,8 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
 }
 .stop:hover:not(:disabled) { background: var(--danger); color: var(--bg); }
 .stop:disabled { opacity: 0.4; cursor: default; }
+/* The app's own window (v0.10.0): closing the window stops the app, so neither is shown. */
+.in-window .stop, .in-window .status { display: none; }
 
 /* No cards yet: the setup screen is the whole app. */
 .is-empty .nav, .is-empty .pill-versions, .is-empty #account-link { display: none; }
@@ -869,3 +871,63 @@ button.now { font: inherit; text-align: left; cursor: pointer; }
   .home-layout { grid-template-columns: minmax(0, 1fr); }
   .home-side { position: static; max-height: none; overflow: visible; min-height: 420px; }
 }
+
+/* ---------- v0.10.0 (F1): the top bar fits from 1440 px down to 420 px ---------- */
+.scan-btn, .stop { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.topbar { min-width: 0; }
+.topbar-stats { min-width: 0; }
+.topbar-right { min-width: 0; }
+.brand { white-space: nowrap; }
+.inbox-flag { white-space: nowrap; }
+@media (max-width: 1280px) {
+  /* The words in the pills go first: the numbers and their icons stay. */
+  .topbar { gap: 10px; padding-left: 14px; padding-right: 14px; }
+  .topbar-right { gap: 8px; }
+  .pill-word { display: none; }
+  .status { font-size: 0; }
+  .status::before { margin-right: 0; }
+}
+@media (max-width: 1020px) {
+  /* Then the words on the buttons: icons with tooltips and accessible names. */
+  .brand-name { display: none; }
+  .btn-word { display: none; }
+  .scan-btn, .stop { padding: 0; width: 32px; height: 32px; justify-content: center; border-radius: 50%; }
+  .topbar-stats { gap: 6px; }
+  .pill { padding: 4px 9px; }
+  .streak-risk { display: none; }
+}
+@media (max-width: 760px) {
+  /* Two rows: the numbers on top, the buttons under them. Nothing is wider than the window. */
+  .topbar { row-gap: 6px; column-gap: 8px; padding: 8px 10px; }
+  .topbar-stats { flex: 1 1 auto; justify-content: flex-end; flex-wrap: wrap; }
+  .topbar-right { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+  .inbox-flag { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 480px) {
+  .pill { padding: 3px 7px; font-size: 0.82rem; }
+  .pill-change { display: none; }
+  .page { padding: 12px 10px 28px; }
+  .nav a { padding-left: 2px; padding-right: 2px; font-size: 0.72rem; }
+}
+@media (max-width: 480px) {
+  /* Three packs side by side were 36 px wider than a 420 px window (F1). */
+  .home-packs { gap: 6px; }
+  .home-pack { min-width: 0; flex: 1 1 0; }
+  .home-pack .pack { width: 100%; max-width: 130px; }
+  .home-hero { padding: 16px 12px; }
+  /* The odds table of all packs scrolls inside its own box, never the page. */
+  .rates { overflow-x: auto; }
+  .rates th, .rates td { padding-right: 8px; }
+}
+@media (max-width: 1020px) {
+  /* The words "at risk" have no room here: a mark stands in for them (the tooltip and the name say why). */
+  .pill-streak.is-risk::after { content: '!'; font-weight: 900; color: var(--danger); }
+}
+/* Home's tiles keep room for their longest usual text (two lines, three on a narrow window), so a
+   claim that changes "your next goal" does not change the main column's height (v0.10.0). */
+.home-main .home-tiles .tile > .muted { display: block; min-height: 2.6em; }
+@media (max-width: 760px) {
+  .home-main .home-tiles .tile > .muted { min-height: 4.1em; }
+}
+/* The free-pack line of "Happening now" keeps two lines of text whatever it says, so the last claim does not move the page. */
+.home-now .now-free .now-text .muted { display: block; min-height: 2.6em; }

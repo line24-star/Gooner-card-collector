@@ -504,7 +504,7 @@ def test_the_chase_endpoint_and_its_claims(client, monkeypatch):
             credit(db, u, 7, "sell")
         db.commit()
     o = client.get("/api/economy/chase").json()
-    assert set(o) == {"daily", "weekly", "mastery", "milestones", "next"}
+    assert set(o) == {"daily", "weekly", "mastery", "milestones", "ladder", "streak", "next"}  # v0.10.0: ladder, streak
     assert set(o["milestones"]) == {"claimable", "claimable_packs", "next"}  # v0.9.0
     assert o["daily"]["locked"] and o["weekly"]["locked"] and o["daily"]["goals"] == []
     assert set(o["daily"]) == set(o["weekly"]) == {"key", "locked", "unlock_after_packs", "packs_opened", "ends_at", "goals"}

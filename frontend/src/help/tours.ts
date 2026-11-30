@@ -35,8 +35,22 @@ export const TOURS: Tour[] = [
         target: '[data-tour="today"]',
         title: 'Every day',
         body: `This side bar holds everything you can claim. Do your <b>daily check-in</b>: it keeps
-               your streak going and unlocks a <b>free pack</b>, once a day. It goes to your packs,
-               sealed. Rewards are always sealed packs; coins come from tagging and from new files.`,
+               your streak going and unlocks the day's <b>free pack</b>. One more free pack arrives
+               with every price update, every 6 hours; at most 2 wait, and the tile shows the clock.
+               Rewards are always sealed packs; coins come from tagging and from new files.`,
+      },
+      {
+        target: '[data-tour="ladder"]',
+        title: "Today's ladder",
+        body: `Two tracks, new every day: <b>packs opened</b> and <b>tags added</b>. Each step pays a
+               sealed pack once you reach it; claim it here. The tag steps count tags that pay coins.`,
+      },
+      {
+        target: '[data-tour="streak"]',
+        title: 'Your streak',
+        body: `The flame counts the days in a row you checked in. Every 7th day pays a Deluxe pack
+               and earns a <b>freeze</b>; a freeze covers one missed day, and without one the streak
+               is halved. Click the flame for the next reward and the freezes you hold.`,
       },
       {
         target: '[data-tour="checklist"]',
@@ -72,10 +86,18 @@ export const TOURS: Tour[] = [
         body: 'Open this any time (or press <kbd>?</kbd>) for FAQs, guides, and to replay tours.',
       },
       {
-        target: '[data-tour="stop"]',
+        // In a browser tab (or in developer mode) the Stop button is there.
+        target: '#app:not(.in-window) [data-tour="stop"]',
         title: 'Stopping the app',
-        body: `Click here to shut everything down. The app also closes itself shortly after
-               you close the last browser tab.`,
+        body: `This button stops the app. It also stops by itself shortly after you close the last
+               browser tab. Your collection is saved as you play.`,
+      },
+      {
+        // In the app's own window there is no Stop button: closing the window is the way to stop.
+        target: '#app.in-window .brand',
+        title: 'Closing the app',
+        body: `Close this window to stop the app; there is nothing else to shut down. Your
+               collection is saved as you play. Start the app again to carry on.`,
       },
     ],
   },
@@ -153,8 +175,9 @@ export const TOURS: Tour[] = [
       {
         target: '[data-tour="panel-review"]',
         title: 'Review',
-        body: `When you pull a shinier version of a card you had already tagged, this button appears
-               with the bonus it pays. It pays once per card and rarity.`,
+        body: `When you pull a shinier version of a card you had already tagged, this button appears:
+               look at the card again and confirm its tags. A review pays no coins; it counts for
+               the goals that ask for reviews, and those pay packs. Once per card and rarity.`,
       },
       {
         // Only on screen while upgrade attempts are switched on (off since v0.7.1): a step whose target is missing is skipped.

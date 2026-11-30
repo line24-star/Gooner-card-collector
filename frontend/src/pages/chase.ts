@@ -4,6 +4,7 @@
  */
 
 import './chase.css'
+import './retention.css'
 import { esc } from '../cards/card.ts'
 import { visualFor } from '../cards/treatments.ts'
 import { ApiError } from '../data/api.ts'
@@ -13,8 +14,10 @@ import {
   type NextGoal,
 } from '../data/economyApi.ts'
 import { countdownText } from '../ui/countdown.ts'
-import { claimFreePack, getState, refreshWallet } from '../data/store.ts'
+import { claimFreePack, freePackFromApi, getState, refreshWallet } from '../data/store.ts'
+import type { FreePack, Streak } from '../data/types.ts'
 import { play } from '../fx/sound.ts'
+import { checkedInText, freeClaimedText, freePackLine, freezesText, inDaysText, pendingText, versionsToText, type FreePackLine } from '../ui/retentionText.ts'
 import { toast, toastMilestones } from '../ui/toast.ts'
 
 /** After a claim: the packs are in the inventory (the reply carries it), and the toast names them. */
@@ -29,19 +32,43 @@ const pctWidth = (done: number, of: number) => `${of > 0 ? Math.min(100, Math.ro
 
 // ---------------------------------------------------------------- today: check-in and free pack
 
-/** What the check-in tile says, from the wallet alone. */
-export function checkInText(w: { canCheckIn: boolean; streakDays: number }): { title: string; note: string } {
+/**
+ * What the check-in tile says. Before the click: what today's check-in will do (the streak's next
+ * day, a freeze that is used, a streak that dropped, the reward and the freeze it earns). After
+ * it: the day, and when the next streak reward comes.
+ */
+export function checkInText(w: { canCheckIn: boolean; streakDays: number; streak?: Pick<Streak, 'pending' | 'nextReward' | 'checkedInToday'> }): { title: string; note: string } {
   if (w.canCheckIn) {
-    return { title: 'Daily check-in: unlocks your free pack', note: w.streakDays > 0 ? `Keeps your ${w.streakDays}-day streak going` : 'Starts your streak' }
+    const p = w.streak?.pending ?? null
+    // A streak that dropped or a freeze that is used takes the whole line: the tile keeps its height.
+    const long = !!p && (p.brokenFrom != null || p.freezeUsed > 0)
+    return { title: 'Daily check-in', note: `${pendingText(p, w.streakDays)}${long ? '' : " · unlocks today's free pack"}` }
   }
-  return { title: `Day ${w.streakDays} of your streak`, note: 'Come back tomorrow for the next free pack' }
+  const next = w.streak?.nextReward
+  return {
+    title: `Day ${w.streakDays} of your streak`,
+    note: next && rewardText(next.reward)
+      ? `Next streak reward ${inDaysText(next.inDays, true)}: ${rewardText(next.reward)}`
+      : 'Come back tomorrow for the next free pack',
+  }
 }
 
-export function freePackText(f: { pack: string | null; available: boolean; claimedToday: boolean; needsCheckin: boolean }): { title: string; note: string } | null {
-  if (!f.pack) return null
-  if (f.available) return { title: 'Your free pack is ready', note: 'One free pack every day. It never raises prices.' }
-  if (f.claimedToday) return { title: 'Free pack claimed', note: 'The next one is ready tomorrow.' }
-  return { title: 'Free pack waiting', note: 'Check in first, then claim it.' }
+/** The free-pack tile: how many wait, what the next claim gives, when the next one arrives (v0.10.0). */
+export function freePackText(f: FreePack): FreePackLine | null {
+  return freePackLine(f)
+}
+
+/** The freezes held, as small icons: a filled one per freeze, an empty one per free place. */
+export function freezesHTML(s: Pick<Streak, 'freezes' | 'maxFreezes'>): string {
+  const n = Math.max(0, Math.min(s.freezes, s.maxFreezes))
+  return `<span class="freezes" role="img" aria-label="${esc(freezesText(s))}" title="${esc(freezesText(s))}: a freeze covers one missed day">${
+    Array.from({ length: s.maxFreezes }, (_, i) => `<span class="freeze${i < n ? ' is-held' : ''}" aria-hidden="true">❄</span>`).join('')}</span>`
+}
+
+/** The third line of a free-pack tile, with its live clock when a pack is on its way. Always there, so the tile keeps its height. */
+export function freeClockHTML(line: FreePackLine): string {
+  return `<span class="muted free-clock">${esc(line.clock.before)}${line.clock.at
+    ? ` <b data-countdown="${esc(line.clock.at)}">${countdownText(line.clock.at)}</b>` : ''}</span>`
 }
 
 export function renderToday(el: HTMLElement, onChange?: () => void): void {
@@ -51,15 +78,15 @@ export function renderToday(el: HTMLElement, onChange?: () => void): void {
     const fp = freePackText(w.freePack)
     el.innerHTML = `
       <section class="today" data-tour="today" aria-label="Today">
-        <div class="today-tile ${w.canCheckIn ? 'is-ready' : ''}">
+        <div class="today-tile ${w.canCheckIn ? 'is-ready' : ''}${w.streak.atRisk ? ' is-risk' : ''}">
           <span class="today-icon" aria-hidden="true">🔥</span>
-          <div class="today-text"><b>${esc(ci.title)}</b><span class="muted">${esc(ci.note)}</span></div>
-          ${w.canCheckIn ? '<button class="btn" type="button" data-act="checkin">Claim</button>' : ''}
+          <div class="today-text"><b>${esc(ci.title)}</b><span class="muted">${esc(ci.note)}</span>${freezesHTML(w.streak)}</div>
+          <span class="today-act">${w.canCheckIn ? '<button class="btn" type="button" data-act="checkin">Check in</button>' : ''}</span>
         </div>
-        ${fp ? `<div class="today-tile ${w.freePack.available ? 'is-ready' : ''}">
+        ${fp ? `<div class="today-tile ${w.freePack.count > 0 ? 'is-ready' : ''}" data-tour="free-pack">
           <span class="today-icon" aria-hidden="true">🎁</span>
-          <div class="today-text"><b>${esc(fp.title)}</b><span class="muted">${esc(fp.note)}</span></div>
-          ${w.freePack.available ? '<button class="btn" type="button" data-act="free">Claim</button>' : ''}
+          <div class="today-text"><b>${esc(fp.title)}</b><span class="muted">${esc(fp.note)}</span>${freeClockHTML(fp)}</div>
+          <span class="today-act">${w.freePack.count > 0 ? `<button class="btn" type="button" data-act="free" aria-label="Claim one free pack">Claim${w.freePack.count > 1 ? ' 1' : ''}</button>` : ''}</span>
         </div>` : ''}
       </section>`
   }
@@ -71,7 +98,14 @@ export function renderToday(el: HTMLElement, onChange?: () => void): void {
       try {
         const r = await checkIn()
         play('coin')
-        toast(`Day ${r.streak_days} of your streak: your free pack is ready`, { kind: 'good' })
+        if (r.inventory) getState().wallet.inventory = r.inventory
+        if (r.free_pack) getState().wallet.freePack = freePackFromApi(r.free_pack)
+        const special = (r.freeze_used ?? 0) > 0 || r.streak_broken_from != null || (r.streak_reward ?? []).length > 0 || Boolean(r.freeze_earned)
+        // What happened, in one line that leaves by itself (longer when there is more to read). Never a dialog.
+        toast(checkedInText({
+          streakDays: r.streak_days, freezeUsed: r.freeze_used ?? 0, brokenFrom: r.streak_broken_from ?? null,
+          freezeEarned: Boolean(r.freeze_earned), reward: r.streak_reward ?? [],
+        }), { kind: r.streak_broken_from != null ? 'info' : 'good', ms: special ? 9000 : 4200 })
         toastMilestones(r.milestones)
       } catch (err) {
         toast(err instanceof Error ? err.message : 'Could not check in. Try again.', { kind: 'warn' })
@@ -82,14 +116,16 @@ export function renderToday(el: HTMLElement, onChange?: () => void): void {
     } else if (btn.dataset.act === 'free') {
       btn.disabled = true
       try {
-        await claimFreePack()
+        const r = await claimFreePack() // one pack per click
         play('coin')
-        toast('Your free pack is in your packs, sealed', { kind: 'good' })
+        toast(freeClaimedText(r.packId, getState().wallet.freePack.count), { kind: 'good' })
       } catch (err) {
         toast(err instanceof Error ? err.message : 'Could not claim the free pack.', { kind: 'warn' })
       }
       draw()
       onChange?.()
+      // The keyboard stays where it was: on the next claim; with none left it goes to what the claim was for, opening a pack.
+      ;(el.querySelector<HTMLElement>('[data-act="free"]') ?? document.querySelector<HTMLElement>('.side-sealed [data-act="open"]'))?.focus({ preventScroll: true })
     }
   }
   draw()
@@ -178,8 +214,9 @@ export function milestonesHTML(ms: MilestonesStatus | undefined): string {
     // Nothing waits: the row stays, naming the next one, so the panel keeps its height after a claim.
     if (!ms.next) return ''
     const pct = (ms.next.at * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })
+    const n = ms.next.versions_needed
     return `<div class="mastery mastery-next">
-      <span class="mastery-level">Next milestone <b>${pct}%</b></span>
+      <span class="mastery-level">Next milestone ${n !== undefined && n > 0 ? `<span class="mastery-dist">${esc(versionsToText(n, ms.next.at))}</span>` : `<b>${pct}%</b>`}</span>
       <span class="chase-reward chase-action">${esc(rewardText(ms.next.reward))}</span>
     </div>`
   }
@@ -198,7 +235,10 @@ export function nextGoalText(n: NextGoal | null): { big: string; small: string }
   // A completeness milestone counts in percent; everything else in whole steps.
   const big = done ? 'Claim it' : n.kind === 'milestone' ? `${num(n.progress)}% of ${num(n.target)}%` : `${num(n.progress)}/${num(n.target)}`
   const packs = rewardText(n.reward)
-  return { big, small: packs ? `${n.title} · ${packs}` : n.title }
+  // A milestone names its exact distance: "14 versions to 12%".
+  const title = !done && n.kind === 'milestone' && n.versions_needed !== undefined && n.at !== undefined && n.versions_needed > 0
+    ? versionsToText(n.versions_needed, n.at) : n.title
+  return { big, small: packs ? `${title} · ${packs}` : title }
 }
 
 /** Today's goals with the collector level under them. Returns what was loaded (for the "next goal" tile). */

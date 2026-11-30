@@ -1,7 +1,8 @@
 /**
  * Message centre: a panel that slides out from the right with what needs the player's attention.
  * A collector's offer arrives here, and also slides in once as a small message when it is new.
- * Other messages: cards a collector wants, the shop deal, the tag rush, and the latest market news.
+ * Other messages: the streak's warning (v0.10.0), cards a collector wants, the shop deal, the tag
+ * rush, and the latest market news.
  *
  * Messages are not stored: they are read from the wallet, so they vanish by themselves when the
  * offer runs out or the deal ends. Only "which ones did I already see" is kept (in this browser).
@@ -23,7 +24,7 @@ import { toast } from './toast.ts'
 
 export interface Message {
   id: string
-  kind: 'offer' | 'wanted' | 'deal' | 'rush'
+  kind: 'offer' | 'wanted' | 'deal' | 'rush' | 'streak'
   icon: string
   title: string
   body: string
@@ -78,6 +79,16 @@ function allMessages(s: Pick<AppState, 'wallet' | 'cards' | 'packTypes'>): Messa
         thumb: offerCard.thumbUrl, lastCopy: offerCard.copies <= 1, cardTitle: offerCard.title,
         treatment: w.offer.treatment, emptiesSlot: Boolean(w.offer.emptiesSlot),
       },
+    })
+  }
+  // v0.10.0: the streak's warning, from the evening on while today's check-in is missing.
+  if (w.streak?.atRisk) {
+    out.push({
+      id: `streak:${new Date().toDateString()}`,
+      kind: 'streak', icon: '🔥',
+      title: `Day ${w.streakDays} of your streak is at risk`,
+      body: `Today's check-in is missing: check in before midnight. ${w.streak.freezes > 1 ? `Otherwise it costs one of your ${w.streak.freezes} freezes.` : w.streak.freezes === 1 ? 'Otherwise it costs your freeze.' : 'You hold no freeze, so a missed day halves the streak.'}`,
+      href: '#/home',
     })
   }
   const wanted = s.cards.filter((c) => c.wanted && c.copies > 0)
@@ -146,7 +157,7 @@ export interface Attention {
   until: string | null
 }
 
-const KIND_LABEL: Record<Message['kind'], string> = { offer: 'Offer', wanted: 'Wanted', deal: 'Deal', rush: 'Tag rush' }
+const KIND_LABEL: Record<Message['kind'], string> = { offer: 'Offer', wanted: 'Wanted', deal: 'Deal', rush: 'Tag rush', streak: 'Streak' }
 export const URGENT_MS = 60 * 60 * 1000
 
 /** A number alone is easy to miss: the button also names what waits and shows how long it stays. */
@@ -157,8 +168,8 @@ export function attention(messages: Message[], seen: ReadonlySet<string>, now = 
     const t = m.until ? Date.parse(m.until) : NaN
     return Number.isFinite(t) && t - now <= URGENT_MS
   }
-  const urgent = fresh.some((m) => m.kind === 'offer' || endsSoon(m))
-  const first = fresh.find((m) => m.kind === 'offer') ?? fresh.find(endsSoon) ?? fresh[0]
+  const urgent = fresh.some((m) => m.kind === 'offer' || m.kind === 'streak' || endsSoon(m))
+  const first = fresh.find((m) => m.kind === 'offer') ?? fresh.find((m) => m.kind === 'streak') ?? fresh.find(endsSoon) ?? fresh[0]
   return { count: fresh.length, level: urgent ? 'urgent' : 'new', label: KIND_LABEL[first.kind], until: first.until ?? null }
 }
 

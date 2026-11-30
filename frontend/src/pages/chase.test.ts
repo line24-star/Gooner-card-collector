@@ -30,8 +30,8 @@ const DLX: PackCount[] = [{ pack: 'deluxe', count: 1 }]
 
 describe('today tiles', () => {
   it('offers the check-in and says what it unlocks (v0.9.0: no coins)', () => {
-    expect(checkInText({ canCheckIn: true, streakDays: 0 })).toEqual({ title: 'Daily check-in: unlocks your free pack', note: 'Starts your streak' })
-    expect(checkInText({ canCheckIn: true, streakDays: 4 }).note).toBe('Keeps your 4-day streak going')
+    expect(checkInText({ canCheckIn: true, streakDays: 0 })).toEqual({ title: 'Daily check-in', note: "Starts your streak · unlocks today's free pack" })
+    expect(checkInText({ canCheckIn: true, streakDays: 4 }).note).toBe("Keeps your 4-day streak going · unlocks today's free pack")
   })
   it('after the check-in it points at tomorrow', () => {
     expect(checkInText({ canCheckIn: false, streakDays: 3 })).toEqual({ title: 'Day 3 of your streak', note: 'Come back tomorrow for the next free pack' })
@@ -42,11 +42,12 @@ describe('today tiles', () => {
     expect(rewardText([])).toBe('')
   })
   it('free pack: ready, opened, or waiting for the check-in', () => {
-    const base = { pack: 'standard', available: false, claimedToday: false, needsCheckin: false }
-    expect(freePackText({ ...base, available: true })?.title).toBe('Your free pack is ready')
-    expect(freePackText({ ...base, claimedToday: true })?.title).toBe('Free pack claimed')
-    expect(freePackText({ ...base, needsCheckin: true })?.title).toBe('Free pack waiting')
-    expect(freePackText({ ...base, pack: null })).toBeNull()
+    const timed = { pack: 'standard', waiting: 0, cap: 2, everyHours: 6, nextAt: '2026-11-25T18:00:00+00:00' }
+    const base = { pack: 'standard', available: false, claimedToday: false, needsCheckin: false, count: 0, dailyAvailable: false, timed }
+    expect(freePackText({ ...base, available: true, count: 1 })?.title).toBe('A free pack is ready')
+    expect(freePackText({ ...base, claimedToday: true })?.title).toBe('The next free pack')
+    expect(freePackText({ ...base, needsCheckin: true })?.title).toBe('Free pack: check in first')
+    expect(freePackText({ ...base, pack: null, timed: { ...timed, pack: null } })).toBeNull()
   })
 })
 
@@ -271,6 +272,12 @@ describe('v0.6.0: from a pack to the next action', () => {
     expect(packsBadge(0, false)).toBe('')
     expect(packsTitle(2, 5, false)).toBe('2 sealed packs to open · you can afford ×5')
     expect(packsTitle(0, 0, true)).toBe('No sealed packs · your free pack is ready · not enough coins for a pack')
+    // v0.10.0: several free packs can wait, and the tooltip names the clock to the next one
+    expect(packsBadge(0, 2)).toBe('2 free')
+    expect(packsBadge(0, 1)).toBe('free')
+    expect(packsBadge(4, 2)).toBe('4')
+    expect(packsTitle(0, 3, 2, '2 h 10 min')).toBe('No sealed packs · 2 free packs are ready · another free pack in 2 h 10 min · you can afford ×3')
+    expect(packsTitle(1, 0, 0, '5 min 00 s')).toBe('1 sealed pack to open · a free pack in 5 min 00 s · not enough coins for a pack')
   })
 })
 
@@ -282,8 +289,10 @@ describe('v0.7.1: Home and Stats', () => {
     const next = { at: 0.01, reward: STD, progress: 3 / 900, versionsNeeded: 6, cards: 300 }
     expect(milestoneText(1, next, 1)).toBe('6 more versions until the 1% milestone (counted against the 300 cards your library had at its largest) · 1 Standard pack')
     expect(milestoneText(1, { ...next, versionsNeeded: 1 }, 1)).toMatch(/^1 more version until/)
-    // A library that never shrank keeps the percentage, measured on the milestones' own progress.
-    expect(milestoneText(0.021, { at: 0.1, reward: DLX, progress: 0.021, versionsNeeded: 24, cards: 100 }, 100)).toBe('7.9% to go until 10% · 1 Deluxe pack')
+    // A library that never shrank: the exact distance in versions (v0.10.0, S8); the percentage only without the server's count.
+    expect(milestoneText(0.021, { at: 0.1, reward: DLX, progress: 0.021, versionsNeeded: 24, cards: 100 }, 100)).toBe('24 versions to 10% · 1 Deluxe pack')
+    expect(milestoneText(0.021, { at: 0.125, reward: DLX, versionsNeeded: 1 })).toBe('1 version to 12.5% · 1 Deluxe pack')
+    expect(milestoneText(0.021, { at: 0.1, reward: DLX, progress: 0.021 }, 100)).toBe('7.9% to go until 10% · 1 Deluxe pack')
     expect(milestoneBarWidth(1, next)).toBeCloseTo(33.33, 1)
     expect(milestoneBarWidth(0.05, { at: 0.1 })).toBe(50)
     expect(milestoneBarWidth(0.5, null)).toBe(100)

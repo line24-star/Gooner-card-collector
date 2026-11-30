@@ -1,6 +1,7 @@
 /** Client for the daily check-in, weekly goals, category sets and pull history. */
 
-import { ApiError, cardFromApi, withClient, type ApiCard } from './api.ts'
+import { ApiError, cardFromApi, withClient, type ApiCard, type ApiFreePack, type ApiStreak } from './api.ts'
+import type { Ladder } from './retentionApi.ts'
 import type { Card } from './types.ts'
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -43,8 +44,23 @@ export const rewardCount = (packs: PackCount[] | undefined | null): number =>
 
 // ---- daily check-in ----
 
-/** v0.9.0: the check-in pays no coins; it unlocks the free daily pack. */
-export interface CheckinResult { checked_in: boolean; streak_days: number; milestones: MilestoneReward[]; coins: number }
+/**
+ * The check-in pays no coins; it unlocks the free daily pack. v0.10.0: it says what it did to the
+ * streak (a freeze used, a streak that dropped, a freeze earned) and which streak packs it put
+ * into the inventory (`streak_reward`: they are already there, there is no separate claim).
+ */
+export interface CheckinResult extends ApiStreak {
+  checked_in: boolean
+  streak_days: number
+  milestones: MilestoneReward[]
+  coins: number
+  streak_reward?: PackCount[]
+  freeze_used?: number
+  streak_broken_from?: number | null
+  freeze_earned?: boolean
+  inventory?: Record<string, number>
+  free_pack?: ApiFreePack
+}
 export const checkIn = () => post<CheckinResult>('/api/economy/checkin')
 
 // ---- weekly goals ----
@@ -85,10 +101,22 @@ export interface Mastery {
   cards?: Record<string, number>
   fuses?: number
 }
-export interface NextGoal { kind: string; title: string; progress: number; target: number; reward: PackCount[]; href?: string; /** Reached: only the claim is left. */ claimable?: boolean }
+export interface NextGoal {
+  kind: string; title: string; progress: number; target: number; reward: PackCount[]; href?: string
+  /** Reached: only the claim is left. */
+  claimable?: boolean
+  /** v0.10.0, a milestone that is not reached yet: the versions still needed, and the milestone's share (0.12). */
+  versions_needed?: number
+  at?: number
+}
 /** v0.9.0: milestones are claimed. `claimable`: reached and waiting; `next`: the one still to reach. */
-export interface MilestonesStatus { claimable: MilestoneReward[]; claimable_packs: PackCount[]; next: { at: number; reward: PackCount[] } | null }
-export interface Chase { daily: GoalPeriod; weekly: GoalPeriod; mastery: Mastery; milestones?: MilestonesStatus; next: NextGoal | null }
+export interface MilestonesStatus { claimable: MilestoneReward[]; claimable_packs: PackCount[]; next: { at: number; reward: PackCount[]; versions_needed?: number } | null }
+export interface Chase {
+  daily: GoalPeriod; weekly: GoalPeriod; mastery: Mastery; milestones?: MilestonesStatus; next: NextGoal | null
+  /** v0.10.0: today's ladder and the streak, as their own endpoints give them. */
+  ladder?: Ladder
+  streak?: ApiStreak
+}
 
 export const fetchChase = () => call<Chase>('/api/economy/chase')
 export const claimChase = (scope: 'daily' | 'weekly', id: string) =>
